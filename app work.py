@@ -29,10 +29,11 @@ CFG = {
     "exec": dict(nav="Execution", tag="Client", ph="Plan, e.g. Buy silver 5k weekly",
                  statuses=["open", "pending", "placed"]),
     "mf": dict(nav="Mutual funds", tag="Client", ph="Status or action, e.g. SIP missed, informed",
-               statuses=["new", "talk"]),
+               statuses=["p1", "p2", "p3"]),
 }
 LAB = {"open": "Planned", "pending": "Pending", "placed": "Order placed", "future": "Future",
-       "talk": "In talks", "new": "New", "incomplete": "Incomplete"}
+       "talk": "In talks", "new": "New", "incomplete": "Incomplete",
+       "p1": "Priority 1", "p2": "Priority 2", "p3": "Priority 3"}
 
 # SIP failure reasons for the Mutual funds tab: category -> [(reason, explanation)]
 MF_OTHERS = "Others"
@@ -215,6 +216,39 @@ def emp():
     return None if v == TEAM else v
 
 
+# ---------- admin access ----------
+# Only the admin can reassign or delete a task. Everyone else can still tick "Done".
+# Set ADMIN_PASSWORD in Streamlit Secrets (or as an environment variable).
+def _admin_pw():
+    pw = os.environ.get("ADMIN_PASSWORD")
+    if not pw:
+        try:
+            pw = st.secrets.get("ADMIN_PASSWORD")
+        except Exception:
+            pw = None
+    return str(pw) if pw else None
+
+
+ADMIN_PW = _admin_pw()
+
+
+def is_admin():
+    return bool(st.session_state.get("is_admin"))
+
+
+def admin_login():
+    if ADMIN_PW and st.session_state.get("admin_pw", "") == ADMIN_PW:
+        st.session_state["is_admin"] = True
+        st.session_state["admin_bad"] = False
+    else:
+        st.session_state["admin_bad"] = True
+    st.session_state["admin_pw"] = ""
+
+
+def admin_logout():
+    st.session_state["is_admin"] = False
+
+
 def log(tab, title, action, detail="", item_id=None, owner=None):
     x("INSERT INTO log(ts,item_id,tab,title,action,detail,owner) VALUES(?,?,?,?,?,?,?)",
       (now(), item_id, tab, title, action, detail, owner or emp()))
@@ -289,12 +323,16 @@ def on_note(i, key):
 
 
 def on_owner(i, key):
+    if not is_admin():
+        return
     it, new = get(i), st.session_state[key]
     x("UPDATE items SET owner=? WHERE id=?", (new, i))
     log(it["tab"], it["title"], "Reassigned", f"{it['owner']} → {new}", i, owner=it["owner"])
 
 
 def on_remove(i):
+    if not is_admin():
+        return
     it = get(i)
     x("DELETE FROM notes WHERE item_id=?", (i,))
     x("DELETE FROM items WHERE id=?", (i,))
@@ -347,7 +385,13 @@ def render_item(it, tab):
     c2.markdown(f"~~{label}~~" if done else label)
     meta = when_text(it)
     if it["due"] and not done:
-        meta += (" · " if meta else "") + ("🔴 Overdue, due " if late else "Due ") + fmt_d(it["due"])
+        if late:
+            tag_txt = "🔴 Overdue, due "
+        elif tab == "mf" and it["due"] == date.today().isoformat():
+            tag_txt = "🟡 In progress, due today · "
+        else:
+            tag_txt = "Due "
+        meta += (" · " if meta else "") + tag_txt + fmt_d(it["due"])
     c2.caption(meta)
     notes = q("SELECT * FROM notes WHERE item_id=? ORDER BY id", (i,))
     m_open = st.session_state.get(f"mopen_{i}", False)
@@ -366,9 +410,10 @@ def render_item(it, tab):
     c5.button("🔼" if is_open else "➕", key=f"tg_{i}",
               help="Dates and assignee", on_click=lambda k=okey: st.session_state.update({k: not st.session_state.get(k, False)}))
     ckey = f"cf_{i}"
-    c6.button("➖", key=f"rmq_{i}", help="Delete this task",
-              on_click=lambda k=ckey: st.session_state.update({k: True}))
-    if st.session_state.get(ckey):
+    if is_admin():
+        c6.button("➖", key=f"rmq_{i}", help="Delete this task (admin only)",
+                  on_click=lambda k=ckey: st.session_state.update({k: True}))
+    if is_admin() and st.session_state.get(ckey):
         w1, w2, w3 = st.columns([0.6, 0.2, 0.2], vertical_alignment="center")
         w1.warning("Indha task-a delete pannanuma?")
         w2.button("Yes, delete", key=f"rmy_{i}", type="primary", on_click=on_remove, args=(i,))
@@ -380,7 +425,7 @@ def render_item(it, tab):
         d2.date_input("Due date", value=date.fromisoformat(it["due"]) if it["due"] else None,
                       key=f"du_{i}", on_change=on_date, args=(i, "due", f"du_{i}"))
         names = [r["name"] for r in q("SELECT name FROM employees ORDER BY name")]
-        if len(names) > 1:
+        if is_admin() and len(names) > 1:
             st.selectbox("Assigned to", names, index=names.index(it["owner"]) if it["owner"] in names else 0,
                          key=f"ow_{i}", on_change=on_owner, args=(i, f"ow_{i}"))
     if m_open:
@@ -405,7 +450,7 @@ def _mf_reset():
             del ss[k]
     ss["mf_rows"] = 1
     ss["mf_client"] = ""
-    ss["mf_status"] = "new"
+    ss["mf_status"] = "p1"
     ss["mf_added"] = date.today()
     ss["mf_due"] = None
 
@@ -620,7 +665,24 @@ def tab_view(tab, search):
 
     st.subheader(cfg["nav"])
     present = sorted({r["status"] for r in rows}, key=lambda z: cfg["statuses"].index(z) if z in cfg["statuses"] else 99)
-    if len(present) > 1:
+    if tab == "mf":
+        today_s = date.today().isoformat()
+        rows.sort(key=lambda r: (cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99,
+                                 r["due"] is None, r["due"] or ""))
+        tests = {
+            "all": lambda r: True,
+            "p1": lambda r: r["status"] == "p1",
+            "p2": lambda r: r["status"] == "p2",
+            "p3": lambda r: r["status"] == "p3",
+            "progress": lambda r: r["due"] == today_s,
+            "overdue": lambda r: bool(r["due"]) and r["due"] < today_s,
+        }
+        names_f = {"all": "All", "p1": "Priority 1", "p2": "Priority 2", "p3": "Priority 3",
+                   "progress": "In progress (due today)", "overdue": "Overdue"}
+        pick = st.radio("Filter", list(tests), format_func=lambda z: f"{names_f[z]} ({sum(1 for r in rows if tests[z](r))})",
+                        horizontal=True, key="flt_mf2", label_visibility="collapsed")
+        rows = [r for r in rows if tests[pick](r)]
+    elif len(present) > 1:
         pick = st.radio("Filter", ["all"] + present, format_func=lambda z: "All" if z == "all" else LAB[z],
                         horizontal=True, key=f"flt_{tab}", label_visibility="collapsed")
         rows = [r for r in rows if pick == "all" or r["status"] == pick]
@@ -773,6 +835,9 @@ def add_emp():
         st.session_state["new_emp"] = ""
 
 
+# old Mutual funds items used New / In talks; move them to Priority 2 once
+x("UPDATE items SET status='p2' WHERE tab='mf' AND status IN ('new','talk')")
+
 employees = [r["name"] for r in q("SELECT name FROM employees ORDER BY name")]
 with st.sidebar:
     st.header("Team")
@@ -785,6 +850,17 @@ with st.sidebar:
         "SELECT owner, COUNT(*) n FROM items WHERE done_at IS NULL GROUP BY owner")}
     st.radio("Click a name to open their work schedule", options, key="view",
              format_func=lambda o: o if o == TEAM else f"{o}  ·  {open_cnt.get(o, 0)} open")
+    st.divider()
+    if is_admin():
+        st.success("🔓 Admin mode: you can reassign and delete tasks.")
+        st.button("Logout admin", on_click=admin_logout)
+    elif ADMIN_PW:
+        st.text_input("🔐 Admin password (reassign / delete)", type="password", key="admin_pw", on_change=admin_login)
+        if st.session_state.get("admin_bad"):
+            st.error("Wrong password.")
+    else:
+        st.warning("Admin password not set. Add ADMIN_PASSWORD in Streamlit Secrets, "
+                   "otherwise nobody can delete or reassign tasks.")
     mode = "Team overview" if st.session_state["view"] == TEAM else "Employee work"
     search = st.text_input("Search tabs") if mode == "Employee work" else ""
     try:
