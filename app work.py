@@ -535,7 +535,7 @@ def split_client_id(grp):
 
 COLW = {}  # per tab: column widths (in characters) so every row lines up
 DUAL_CAP = {"client": 60, "id": 14, "fund": 60, "amount": 10, "task": 60, "reason": 60,
-            "priority": 10, "due": 17, "poc": 24, "status": 30, "update": 22}   # nothing is cut with "..."
+            "priority": 10, "due": 17, "poc": 24, "status": 20, "update": 36}   # nothing is cut with "..."
 DUAL_MIN = {"client": 8, "task": 12, "fund": 14, "reason": 12}   # characters   # only these may shrink (with ...), Status never does
 
 
@@ -583,7 +583,7 @@ def dual_cells(it, tab):
     step = it["step"] or ""
     sc = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626"}[sg]
     tip = (step + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] and step else "")) or LAB[sg]
-    st_cell = C("status", "Status", "● " + LAB[sg] + (" · " + step if step else ""), tip, sc, LAB[sg])
+    st_cell = C("status", "Status", "● " + LAB[sg], LAB[sg], sc, LAB[sg])
     fresh = ""
     if step and it["step_at"]:
         sd = datetime.fromisoformat(it["step_at"]).date()
@@ -591,12 +591,15 @@ def dual_cells(it, tab):
     st_cell.update(stage=LAB[sg], step=step)
     cells.append(st_cell)
     if fresh == "today":
-        u_txt, u_col, u_fv = "🟢 Updated today", "#15803d", "Updated today"
+        u_tag, u_col, u_fv = "🟢 Updated today", "#15803d", "Updated today"
     elif fresh:
-        u_txt, u_col, u_fv = "⚪ Old update · " + fresh[4:], "#6b7280", "Old update"
+        u_tag, u_col, u_fv = "⚪ Old update · " + fresh[4:], "#6b7280", "Old update"
     else:
-        u_txt, u_col, u_fv = "", "#6b7280", ""
-    cells.append(C("update", "Update", u_txt, "When the step was last updated", u_col, u_fv))
+        u_tag, u_col, u_fv = "", "#6b7280", ""
+    u_cell = C("update", "Update", step, (step + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] else "")) if step else "",
+               "", u_fv)
+    u_cell.update(tag=u_tag, tag_col=u_col)
+    cells.append(u_cell)
     return cells
 
 
@@ -614,6 +617,8 @@ def calc_colw(tab, items):
     for k in range(len(all_cells[0])):
         key = all_cells[0][k]["key"]
         longest = max(len(c[k]["text"]) for c in all_cells)
+        if key == "update":
+            longest = max(longest, 22)
         out.append(em_w(key, min(DUAL_CAP[key], max(longest, 4))))
     return out
 
@@ -625,7 +630,7 @@ def dual_layout(widths_em):
     """Grid columns + font size shared by the header row and every work row, so they line up exactly."""
     tracks = [f"{w:.1f}em" for w in widths_em[:-1]] + ["minmax(0,1fr)"]
     gaps = (len(widths_em) - 1) * 8
-    fs = f"font-size:.8rem;font-size:clamp(.74rem,calc((100cqw - {gaps}px) / {sum(widths_em):.1f}),.88rem)"
+    fs = f"font-size:.8rem;font-size:clamp(.74rem,calc((100cqw - {gaps}px) / {sum(widths_em) * 1.06:.1f}),.88rem)"
     return " ".join(tracks), fs
 
 
@@ -665,7 +670,7 @@ def render_dual_header(tab, all_items):
     cells = dual_cells(pool[0], tab)
     widths_em = COLW.get(tab)
     if not widths_em or len(widths_em) != len(cells):
-        widths_em = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 4))) for c in cells]
+        widths_em = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 22 if c["key"] == "update" else 4))) for c in cells]
     cols_css, fs = dual_layout(widths_em)
     kn = f"dhdr_{tab}"
     # the header columns use EXACTLY the same grid as the rows, so titles sit right above the data
@@ -713,7 +718,7 @@ def render_item(it, tab, ncount=None):
         # Mutual funds / Follow-ups: ONE line per work, nothing wrapped, nothing hidden
         cells, widths_ch = dual_cells(it, tab), COLW.get(tab)
         if not widths_ch or len(widths_ch) != len(cells):
-            widths_ch = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 4))) for c in cells]
+            widths_ch = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 22 if c["key"] == "update" else 4))) for c in cells]
         CELL = "font-weight:600;line-height:1.35;white-space:nowrap"
         CELL_WRAP = "font-weight:600;line-height:1.35;white-space:normal"
         deco = "text-decoration:line-through;opacity:.6;" if done else ""
@@ -721,15 +726,18 @@ def render_item(it, tab, ncount=None):
         for c in cells:
             inner = html.escape(c["text"]) if c["text"] else "—"
             if c["key"] == "status":
-                inner = (f"<span style='color:{c['color']};font-weight:800'>● {html.escape(c['stage'])}</span>"
-                         + (f"<span style='font-weight:500'> · {html.escape(c['step'])}</span>" if c["step"] else ""))
+                inner = f"<span style='color:{c['color']};font-weight:800'>● {html.escape(c['stage'])}</span>"
                 style = CELL_WRAP + ";overflow-wrap:anywhere"
             elif c["key"] == "update":
+                inner = ""
                 if c["text"]:
                     bg = "#dcfce7" if c["fv"] == "Updated today" else "#f3f4f6"
-                    inner = (f"<span style='background:{bg};color:{c['color']};border-radius:10px;padding:1px 8px;"
-                             f"font-size:.85em;font-weight:700;white-space:nowrap'>{html.escape(c['text'])}</span>")
-                style = CELL
+                    inner = (f"<div style='font-weight:600'>{html.escape(c['text'])}</div>"
+                             f"<span style='background:{bg};color:{c['tag_col']};border-radius:10px;padding:1px 8px;"
+                             f"font-size:.8em;font-weight:700;white-space:nowrap'>{html.escape(c['tag'])}</span>")
+                else:
+                    inner = "—"
+                style = CELL_WRAP + ";overflow-wrap:anywhere"
             else:
                 style = CELL + (f";color:{c['color']}" if c.get("color") else "")
             out += (f"<div style='min-width:0'><div style='{style}' title='{html.escape(c['tip'] or c['text'])}'>{inner}</div></div>")
@@ -1100,11 +1108,14 @@ def reason_filter(tab, rows, hist, c1, c2, extra=None):
     return [r for r in rows if ok(r)], [r for r in hist if ok(r)]
 
 
-def tab_view(tab, search):
+def tab_view(tab, search, top_slot=None):
     cfg = CFG[tab]
     has_reasons = tab in ("mf", "follow")
     if has_reasons:  # Add item button with the reason filter right beside it
-        bcol, tcol = st.columns([0.16, 0.84], vertical_alignment="bottom")
+        if top_slot is not None:      # Add item button sits up on the section row
+            bcol, tcol = top_slot, st.container()
+        else:
+            bcol, tcol = st.columns([0.16, 0.84], vertical_alignment="bottom")
     else:
         bcol = tcol = None
     if tab == "mf":
@@ -1492,10 +1503,18 @@ else:
     </style>""", unsafe_allow_html=True)
     # only the selected section is loaded (st.tabs would load all of them on every click)
     sections = ["Overview"] + [c["nav"] for c in CFG.values()] + ["Activity log"]
-    sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
+    cur_tab = next((t for t, c in CFG.items() if c["nav"] == st.session_state.get("section")), None)
+    if cur_tab in DUAL:
+        nav_c, slot = st.columns([0.82, 0.18], vertical_alignment="center")
+        with nav_c:
+            sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
+    else:
+        slot = None
+        sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
     if sel == "Overview":
         overview()
     elif sel == "Activity log":
         activity_log()
     else:
-        tab_view(next(t for t, c in CFG.items() if c["nav"] == sel), search)
+        _t = next(t for t, c in CFG.items() if c["nav"] == sel)
+        tab_view(_t, search, slot if _t in DUAL else None)
