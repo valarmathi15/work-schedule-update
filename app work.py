@@ -535,7 +535,7 @@ def split_client_id(grp):
 
 COLW = {}  # per tab: column widths (in characters) so every row lines up
 DUAL_CAP = {"client": 60, "id": 14, "fund": 60, "amount": 10, "task": 60, "reason": 60,
-            "priority": 10, "due": 17, "poc": 24, "status": 90}   # nothing is cut with "..."
+            "priority": 10, "due": 17, "poc": 24, "status": 30}   # nothing is cut with "..."
 DUAL_MIN = {"client": 8, "task": 12, "fund": 14, "reason": 12}   # characters   # only these may shrink (with ...), Status never does
 
 
@@ -584,7 +584,11 @@ def dual_cells(it, tab):
     sc = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626"}[sg]
     tip = (step + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] and step else "")) or LAB[sg]
     st_cell = C("status", "Status", "● " + LAB[sg] + (" · " + step if step else ""), tip, sc, LAB[sg])
-    st_cell.update(stage=LAB[sg], step=step)
+    fresh = ""
+    if step and it["step_at"]:
+        sd = datetime.fromisoformat(it["step_at"]).date()
+        fresh = "today" if sd == today_d else "old:" + sd.strftime("%d %b")
+    st_cell.update(stage=LAB[sg], step=step, fresh=fresh)
     cells.append(st_cell)
     return cells
 
@@ -607,18 +611,18 @@ def calc_colw(tab, items):
     return out
 
 
-DUAL_WIDTHS = [0.02, 0.855, 0.02, 0.105]   # checkbox | the one-line row | count | action button
+DUAL_WIDTHS = [0.02, 0.825, 0.02, 0.135]   # checkbox | the one-line row | count | action button
 
 
 def dual_layout(widths_em):
     """Grid columns + font size shared by the header row and every work row, so they line up exactly."""
-    tracks = [f"{w:.1f}em" for w in widths_em[:-1]] + ["minmax(14em,1fr)"]
+    tracks = [f"{w:.1f}em" for w in widths_em[:-1]] + ["minmax(0,1fr)"]
     gaps = (len(widths_em) - 1) * 8
     fs = f"font-size:.8rem;font-size:clamp(.74rem,calc((100cqw - {gaps}px) / {sum(widths_em):.1f}),.88rem)"
     return " ".join(tracks), fs
 
 
-HF_KEYS = {"mf": ["client", "id", "fund", "reason", "priority", "due", "poc", "status"],
+HF_KEYS = {"mf": ["client", "id", "fund", "amount", "reason", "priority", "due", "poc", "status"],
            "follow": ["client", "task", "reason", "priority", "due", "poc", "status"]}
 HF_ORDER = {"priority": ["Priority 1", "Priority 2", "Priority 3"],
             "due": ["Overdue", "Due today", "Upcoming", "No due date", "Completed"],
@@ -709,9 +713,19 @@ def render_item(it, tab, ncount=None):
         for c in cells:
             inner = html.escape(c["text"]) if c["text"] else "—"
             if c["key"] == "status":
+                fr = c.get("fresh", "")
+                if fr == "today":
+                    tag = ("<span style='background:#dcfce7;color:#15803d;border-radius:10px;padding:1px 8px;"
+                           "font-size:.8em;font-weight:700;white-space:nowrap'>🟢 Updated today</span>")
+                elif fr:
+                    tag = ("<span style='background:#f3f4f6;color:#6b7280;border-radius:10px;padding:1px 8px;"
+                           f"font-size:.8em;font-weight:700;white-space:nowrap'>⚪ Old update · {html.escape(fr[4:])}</span>")
+                else:
+                    tag = ""
                 inner = (f"<span style='color:{c['color']};font-weight:800'>● {html.escape(c['stage'])}</span>"
-                         + (f"<span style='font-weight:500'> · {html.escape(c['step'])}</span>" if c["step"] else ""))
-                style = CELL_WRAP
+                         + (f"<span style='font-weight:500'> · {html.escape(c['step'])}</span>" if c["step"] else "")
+                         + (" " + tag if tag else ""))
+                style = CELL_WRAP + ";overflow-wrap:anywhere"
             else:
                 style = CELL + (f";color:{c['color']}" if c.get("color") else "")
             out += (f"<div style='min-width:0'><div style='{style}' title='{html.escape(c['tip'] or c['text'])}'>{inner}</div></div>")
@@ -761,7 +775,7 @@ def render_item(it, tab, ncount=None):
     if done:
         c3.button("↩ Reopen", key=f"reo_{i}", on_click=on_reopen, args=(i,), use_container_width=True)
     else:
-        c3.button("⏳ In progress" if tab in DUAL else "✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,),
+        c3.button("⏳ Hold in progress" if tab in DUAL else "✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,),
                   use_container_width=True,
                   help="Click when this work is finished. It moves to Completed history" if tab in DUAL else "Mark this work as completed")
     # one select box per task; the common buttons at the top act on the selected task
