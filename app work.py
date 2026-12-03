@@ -534,8 +534,8 @@ def split_client_id(grp):
 
 
 COLW = {}  # per tab: column widths (in characters) so every row lines up
-DUAL_CAP = {"client": 22, "id": 14, "fund": 28, "amount": 10, "task": 30, "reason": 30,
-            "priority": 10, "due": 17, "status": 90}   # status: practically never cut
+DUAL_CAP = {"client": 60, "id": 14, "fund": 60, "amount": 10, "task": 60, "reason": 60,
+            "priority": 10, "due": 17, "status": 90}   # nothing is cut with "..."
 DUAL_MIN = {"client": 8, "task": 12, "fund": 14, "reason": 12}   # characters   # only these may shrink (with ...), Status never does
 
 
@@ -588,7 +588,7 @@ def dual_cells(it, tab):
 
 def em_w(key, n):
     """Width (in em) for n characters of bold text; Due carries an emoji so it gets a little more."""
-    return n * 0.47 + 0.8 + (1.2 if key == "due" else 0)
+    return n * (0.47 if key == "status" else 0.5) + 0.8 + (1.2 if key == "due" else 0)
 
 
 def calc_colw(tab, items):
@@ -621,7 +621,8 @@ def render_item(it, tab, ncount=None):
         if not widths_ch or len(widths_ch) != len(cells):
             widths_ch = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 4))) for c in cells]
         LBL = "font-size:.62rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap"
-        CELL = "font-weight:600;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
+        CELL = "font-weight:600;line-height:1.35;white-space:nowrap"
+        CELL_WRAP = "font-weight:600;line-height:1.35;white-space:normal"
         deco = "text-decoration:line-through;opacity:.6;" if done else ""
         out = ""
         for c in cells:
@@ -629,21 +630,17 @@ def render_item(it, tab, ncount=None):
             if c["key"] == "status":
                 inner = (f"<span style='color:{c['color']};font-weight:800'>● {html.escape(c['stage'])}</span>"
                          + (f"<span style='font-weight:500'> · {html.escape(c['step'])}</span>" if c["step"] else ""))
-                style = CELL
+                style = CELL_WRAP
             else:
                 style = CELL + (f";color:{c['color']}" if c.get("color") else "")
             out += (f"<div style='min-width:0'><div style='{LBL}'>{c['label']}</div>"
                     f"<div style='{style}' title='{html.escape(c['tip'] or c['text'])}'>{inner}</div></div>")
-        tracks, need = [], 0.0
-        for c, w in zip(cells, widths_ch):
-            k = c["key"]
-            if k in DUAL_MIN:     # Client / Task / Fund / Reason: may lose a few letters (...) on a narrow screen
-                tracks.append(f"minmax({em_w(k, DUAL_MIN[k]):.1f}em,{w:.1f}em)"); need += 0.8 * w
-            else:                 # Priority / Due / ID / Amount / Status: always their full text
-                tracks.append(f"{w:.1f}em"); need += w
+        # every column = full width of its longest text (nothing cut). Only Status takes the leftover space and,
+        # if a status is still too long for it, wraps onto a 2nd line - so every word is always visible.
+        tracks = [f"{w:.1f}em" for c, w in zip(cells[:-1], widths_ch[:-1])] + ["minmax(14em,1fr)"]
+        need = sum(widths_ch)
         cols_css = " ".join(tracks)
         gaps = (len(cells) - 1) * 8
-        # biggest readable size that fits the row (never below .74rem, never above .88rem)
         fs = f"font-size:.8rem;font-size:clamp(.74rem,calc((100cqw - {gaps}px) / {need:.1f}),.88rem)"
         c2.markdown(f"<div style='container-type:inline-size;width:100%'><div style='display:grid;"
                     f"grid-template-columns:{cols_css};column-gap:.5rem;align-items:center;{fs};{deco}'>{out}</div></div>",
