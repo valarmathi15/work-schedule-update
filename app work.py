@@ -39,7 +39,7 @@ MF_STAGES = ["new", "progress", "waiting"]  # Mutual funds: status, kept separat
 LAB = {"open": "Planned", "pending": "Pending", "placed": "Order placed", "future": "Future",
        "talk": "In talks", "new": "New", "incomplete": "Incomplete",
        "p1": "Priority 1", "p2": "Priority 2", "p3": "Priority 3",
-       "progress": "In progress", "waiting": "Waiting for client"}
+       "progress": "In progress", "waiting": "On hold"}
 STATUS_COL = {"new": "blue", "talk": "orange", "progress": "violet", "waiting": "red", "p1": "red", "p2": "orange",
               "p3": "blue", "open": "blue", "pending": "orange", "placed": "green", "incomplete": "orange",
               "future": "gray"}
@@ -330,6 +330,8 @@ def on_step_save(i):
         ss["step_err"] = i
         return
     ss.pop("step_err", None)
+    if is_mf and new_stage == "new" and step:
+        new_stage = "progress"
     old_step = it["step"] or ""
     step_at = now() if (step and step != old_step) else it["step_at"]
     x("UPDATE items SET status=?, stage=?, step=?, step_at=? WHERE id=?",
@@ -518,6 +520,14 @@ def toolbar(tab, ncount, item=None):
                            on_click=lambda k=f"cf_{sel}": st.session_state.update({k: True}), use_container_width=True)
 
 
+def eff_stage(it):
+    """New / In progress / On hold. A work that already has a step typed is never still 'New': it is In progress."""
+    sg = it["stage"] if it["stage"] in MF_STAGES else "new"
+    if sg == "new" and (it["step"] or "").strip():
+        sg = "progress"
+    return sg
+
+
 def split_client_id(grp):
     """MF client text -> (client name, ID). Works for 'Akshay Raja ck (AAAC644046)' and the old 'T63333391 (T.naveen)'."""
     grp = re.sub(r"\s+", " ", grp or "").strip()
@@ -579,7 +589,7 @@ def dual_cells(it, tab):
     cells.append(C("due", "Due", d_txt, d_tip, d_col, d_fv))
     # POC = point of contact: the employee who is doing this work (only the admin can change it)
     cells.append(C("poc", "POC", it["owner"] or "", "Point of contact: who is doing this work"))
-    sg = it["stage"] if it["stage"] in MF_STAGES else "new"
+    sg = eff_stage(it)
     step = it["step"] or ""
     sc = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626"}[sg]
     tip = (step + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] and step else "")) or LAB[sg]
@@ -638,7 +648,7 @@ HF_KEYS = {"mf": ["client", "id", "fund", "amount", "reason", "priority", "due",
            "follow": ["client", "task", "reason", "priority", "due", "poc", "status", "update"]}
 HF_ORDER = {"priority": ["Priority 1", "Priority 2", "Priority 3"],
             "due": ["Overdue", "Due today", "Upcoming", "No due date", "Completed"],
-            "status": ["New", "In progress", "Waiting"],
+            "status": ["New", "In progress", "On hold"],
             "update": ["Updated today", "Old update"]}
 
 
@@ -789,7 +799,7 @@ def render_item(it, tab, ncount=None):
     if done:
         c3.button("↩ Reopen", key=f"reo_{i}", on_click=on_reopen, args=(i,), use_container_width=True)
     else:
-        c3.button(("⏸ On hold" if it["stage"] == "waiting" else "⏳ In progress") if tab in DUAL else "✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,),
+        c3.button({"waiting": "⏸ On hold", "progress": "⏳ In progress", "new": "🆕 New"}[eff_stage(it)] if tab in DUAL else "✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,),
                   use_container_width=True,
                   help="Click when this work is finished. It moves to Completed history" if tab in DUAL else "Mark this work as completed")
     # one select box per task; the common buttons at the top act on the selected task
@@ -1273,7 +1283,7 @@ def export_excel():
         return datetime.fromisoformat(v).strftime("%d %b %Y, %I:%M %p") if v else ""
 
     PRI_FILL = {"Priority 1": "FECACA", "Priority 2": "FDE68A", "Priority 3": "BBF7D0"}
-    STG_FILL = {"New": "DBEAFE", "In progress": "E9D5FF", "Waiting for client": "FECACA"}
+    STG_FILL = {"New": "DBEAFE", "In progress": "E9D5FF", "On hold": "FECACA"}
     thin = Side(style="thin", color="D1D5DB")
     today_s = date.today().isoformat()
 
