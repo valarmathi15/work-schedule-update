@@ -7,6 +7,7 @@ Every add, edit, status change, note, completion and removal is saved to
 work_tracker.db (next to this file) and written to the Activity log tab.
 Set the WT_DB environment variable to keep the database somewhere else.
 """
+import html
 import io
 import os
 import re
@@ -374,6 +375,13 @@ def on_note(i, key):
         st.session_state[key] = ""
 
 
+def on_priority(i, key):
+    it, new = get(i), st.session_state[key]
+    if new != it["status"]:
+        x("UPDATE items SET status=? WHERE id=?", (new, i))
+        log(it["tab"], it["title"], "Priority changed", f"{LAB.get(it['status'], it['status'])} → {LAB[new]}", i)
+
+
 def on_owner(i, key):
     if not is_admin():
         return
@@ -529,7 +537,20 @@ def render_item(it, tab, ncount=None):
         meta += (" · " if meta else "") + tag_txt + fmt_d(it["due"])
     c2.caption(meta)
     if it["step"]:
-        c2.caption("📍 **Step:** " + it["step"] + (f" · {fmt_dt(it['step_at'])}" if it["step_at"] else ""))
+        # bright box: which status the work is in + the step taken
+        stg_key = (it["stage"] if it["stage"] in MF_STAGES else "new") if tab == "mf" else it["status"]
+        hexes = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626", "talk": "#ea580c",
+                 "open": "#2563eb", "pending": "#ea580c", "placed": "#16a34a", "incomplete": "#ea580c", "future": "#6b7280"}
+        colr = hexes.get(stg_key, "#6b7280")
+        stat_lbl = html.escape(LAB.get(stg_key, ""))
+        c2.markdown(
+            f"<div style='border-left:5px solid {colr};background:{colr}22;border-radius:8px;"
+            f"padding:8px 12px;margin:4px 0'>"
+            f"<span style='background:{colr};color:#fff;border-radius:12px;padding:2px 10px;"
+            f"font-size:0.78rem;font-weight:700'>{stat_lbl}</span> "
+            f"<span style='font-weight:700'>📍 Step:</span> {html.escape(it['step'])}"
+            + (f" <span style='opacity:.65;font-size:0.8rem'>· {fmt_dt(it['step_at'])}</span>" if it["step_at"] else "")
+            + "</div>", unsafe_allow_html=True)
     m_open = st.session_state.get(f"mopen_{i}", False)
     notes = q("SELECT * FROM notes WHERE item_id=? ORDER BY id", (i,)) if (m_open or ncount is None) else []
     total_notes = len(notes) if ncount is None else ncount.get(i, 0)
@@ -565,9 +586,14 @@ def render_item(it, tab, ncount=None):
         d2.date_input("Due date", value=date.fromisoformat(it["due"]) if it["due"] else None,
                       key=f"du_{i}", on_change=on_date, args=(i, "due", f"du_{i}"))
         names = [r["name"] for r in q("SELECT name FROM employees ORDER BY name")]
+        p_col, o_col = st.columns(2) if tab == "mf" else (None, st)
+        if tab == "mf":
+            pris = CFG["mf"]["statuses"]
+            p_col.selectbox("Priority", pris, index=pris.index(it["status"]) if it["status"] in pris else 0,
+                            format_func=LAB.get, key=f"pr_{i}", on_change=on_priority, args=(i, f"pr_{i}"))
         if is_admin() and len(names) > 1:
-            st.selectbox("Assigned to", names, index=names.index(it["owner"]) if it["owner"] in names else 0,
-                         key=f"ow_{i}", on_change=on_owner, args=(i, f"ow_{i}"))
+            o_col.selectbox("Assigned to", names, index=names.index(it["owner"]) if it["owner"] in names else 0,
+                            key=f"ow_{i}", on_change=on_owner, args=(i, f"ow_{i}"))
     if m_open:
         if notes:
             st.markdown(f"📝 _{fmt_dt(notes[-1]['ts'])}_ — {notes[-1]['text']}")
