@@ -27,12 +27,13 @@ CFG = {
     "work": dict(nav="Work plan", tag="Project or skill name", ph="Task, e.g. Compare SMA and Cloud strategies",
                  statuses=["incomplete", "future"]),
     "follow": dict(nav="Follow-ups", tag="Client (optional)", ph="Follow-up, e.g. Send insurance document",
-                   statuses=["new", "progress", "waiting"]),
+                   statuses=["p1", "p2", "p3"]),
     "exec": dict(nav="Execution", tag="Client", ph="Plan, e.g. Buy silver 5k weekly",
                  statuses=["open", "pending", "placed"]),
     "mf": dict(nav="Mutual funds", tag="Client", ph="Status or action, e.g. SIP missed, informed",
                statuses=["p1", "p2", "p3"]),
 }
+DUAL = ("mf", "follow")  # tabs with Priority 1/2/3 (status col) + New/In progress/Waiting (stage col)
 MF_STAGES = ["new", "progress", "waiting"]  # Mutual funds: status, kept separate from its priority
 LAB = {"open": "Planned", "pending": "Pending", "placed": "Order placed", "future": "Future",
        "talk": "In talks", "new": "New", "incomplete": "Incomplete",
@@ -319,7 +320,7 @@ def on_step_save(i):
     """Toolbar Status popover: save status (and priority for Mutual funds) together with the step taken."""
     ss = st.session_state
     it = get(i)
-    is_mf = it["tab"] == "mf"
+    is_mf = it["tab"] in DUAL
     new = ss.get(f"tbst_{i}", it["status"])
     old_stage = it["stage"] or "new"
     new_stage = ss.get(f"tbstg_{i}", old_stage) if is_mf else it["stage"]
@@ -496,10 +497,10 @@ def toolbar(tab, ncount):
                              use_container_width=True):
             if it:
                 sts = CFG[tab]["statuses"]
-                st.radio("Priority" if tab == "mf" else "Status", sts,
+                st.radio("Priority" if tab in DUAL else "Status", sts,
                          index=sts.index(it["status"]) if it["status"] in sts else 0,
-                         format_func=LAB.get, key=f"tbst_{sel}", horizontal=(tab == "mf"))
-                if tab == "mf":
+                         format_func=LAB.get, key=f"tbst_{sel}", horizontal=(tab in DUAL))
+                if tab in DUAL:
                     cur_stage = it["stage"] if it["stage"] in MF_STAGES else "new"
                     st.radio("Status", MF_STAGES, index=MF_STAGES.index(cur_stage), format_func=LAB.get,
                              key=f"tbstg_{sel}", horizontal=True)
@@ -529,14 +530,14 @@ def render_item(it, tab, ncount=None):
     meta = when_text(it)
     if not done and it["status"] in LAB:
         badge = f":{STATUS_COL.get(it['status'], 'gray')}[**{LAB[it['status']]}**]"
-        if tab == "mf":
+        if tab in DUAL:
             stg = it["stage"] if it["stage"] in MF_STAGES else "new"
             badge += f" · :{STATUS_COL.get(stg, 'gray')}[**{LAB[stg]}**]"
         meta = badge + (" · " + meta if meta else "")
     if it["due"] and not done:
         if late:
             tag_txt = "🔴 Overdue, due "
-        elif tab == "mf" and it["due"] == date.today().isoformat():
+        elif tab in DUAL and it["due"] == date.today().isoformat():
             tag_txt = "🟡 In progress, due today · "
         else:
             tag_txt = "Due "
@@ -544,7 +545,7 @@ def render_item(it, tab, ncount=None):
     c2.caption(meta)
     if it["step"]:
         # bright box: which status the work is in + the step taken
-        stg_key = (it["stage"] if it["stage"] in MF_STAGES else "new") if tab == "mf" else it["status"]
+        stg_key = (it["stage"] if it["stage"] in MF_STAGES else "new") if tab in DUAL else it["status"]
         hexes = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626", "talk": "#ea580c",
                  "open": "#2563eb", "pending": "#ea580c", "placed": "#16a34a", "incomplete": "#ea580c", "future": "#6b7280"}
         colr = hexes.get(stg_key, "#6b7280")
@@ -592,9 +593,9 @@ def render_item(it, tab, ncount=None):
         d2.date_input("Due date", value=date.fromisoformat(it["due"]) if it["due"] else None,
                       key=f"du_{i}", on_change=on_date, args=(i, "due", f"du_{i}"))
         names = [r["name"] for r in q("SELECT name FROM employees ORDER BY name")]
-        p_col, o_col = st.columns(2) if tab == "mf" else (None, st)
-        if tab == "mf":
-            pris = CFG["mf"]["statuses"]
+        p_col, o_col = st.columns(2) if tab in DUAL else (None, st)
+        if tab in DUAL:
+            pris = CFG[tab]["statuses"]
             p_col.selectbox("Priority", pris, index=pris.index(it["status"]) if it["status"] in pris else 0,
                             format_func=LAB.get, key=f"pr_{i}", on_change=on_priority, args=(i, f"pr_{i}"))
         if is_admin() and len(names) > 1:
@@ -757,7 +758,7 @@ def _mt_reset(tab):
             del ss[k]
     ss[f"{tab}_rows"] = 1
     ss[f"{tab}_client"] = ""
-    ss[f"{tab}_status"] = "new"
+    ss[f"{tab}_status"] = "p1"
     ss[f"{tab}_added"] = date.today()
     ss[f"{tab}_due"] = None
 
@@ -846,7 +847,7 @@ def multi_add_form(tab, btn=None):
         if rows > 1:
             m2.button("➖ Remove last task", key=f"{tab}_less", on_click=on_mt_less, args=(tab,))
         d = st.columns(3)
-        d[0].selectbox("Status", cfg["statuses"], format_func=LAB.get, key=f"{tab}_status")
+        d[0].selectbox("Priority", cfg["statuses"], format_func=LAB.get, key=f"{tab}_status")
         d[1].date_input("Added date", key=f"{tab}_added")
         d[2].date_input("Due date (optional)", key=f"{tab}_due")
         st.button("Add", type="primary", key=f"{tab}_add_btn", on_click=on_mt_add, args=(tab,))
@@ -914,7 +915,7 @@ def tab_view(tab, search):
         hist = [r for r in hist if s in f"{r['grp']} {r['title']}".lower()]
 
     mf_tests = None
-    if tab == "mf":
+    if tab in DUAL:
         today_s = date.today().isoformat()
         mf_tests = {
             "p1": lambda r: r["status"] == "p1",
@@ -929,12 +930,6 @@ def tab_view(tab, search):
         for k, t in mf_tests.items():
             extra["@" + k] = f"{mf_names[k]} ({sum(1 for r in rows if t(r))})"
         extra["@history"] = f"Completed history ({len(hist)})"
-    elif tab == "follow":  # Follow-ups: statuses + history live in the same dropdown
-        mf_tests = {z: (lambda r, z=z: r["status"] == z) for z in cfg["statuses"]}
-        extra = {"All": f"All ({len(rows)})"}
-        for z, t in mf_tests.items():
-            extra["@" + z] = f"{LAB[z]} ({sum(1 for r in rows if t(r))})"
-        extra["@history"] = f"Completed history ({len(hist)})"
     else:
         extra = None
     if has_reasons:
@@ -945,7 +940,7 @@ def tab_view(tab, search):
     show_hist_only = False
     present = sorted({r["status"] for r in rows}, key=lambda z: cfg["statuses"].index(z) if z in cfg["statuses"] else 99)
     if tab in ("mf", "follow"):
-        if tab == "mf":  # earliest due date first (no due date last); same date -> Priority 1, 2, 3
+        if tab in DUAL:  # earliest due date first (no due date last); same date -> Priority 1, 2, 3
             rows.sort(key=lambda r: (r["due"] is None, r["due"] or "",
                                      cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99))
         pick = st.session_state.get(f"rc_{tab}", "All")
@@ -1091,7 +1086,7 @@ def team_overview(employees):
     st.subheader("Open items")
     rows = q("SELECT * FROM items WHERE done_at IS NULL ORDER BY owner, (due IS NULL), due")
     open_df = [{"Employee": r["owner"], "Section": CFG[r["tab"]]["nav"], "Project / client": r["grp"], "Task": r["title"],
-                "Status": LAB.get(r["status"], "") + (f" · {LAB[r['stage'] if r['stage'] in MF_STAGES else 'new']}" if r["tab"] == "mf" else ""), "Latest step": r["step"], "Added": r["added"], "Due": r["due"],
+                "Status": LAB.get(r["status"], "") + (f" · {LAB[r['stage'] if r['stage'] in MF_STAGES else 'new']}" if r["tab"] in DUAL else ""), "Latest step": r["step"], "Added": r["added"], "Due": r["due"],
                 "Open days": (today - date.fromisoformat(r["added"])).days if r["added"] else None}
                for r in rows if r["owner"] in pick]
     if open_df:
@@ -1127,6 +1122,8 @@ def add_emp():
 def _migrate_once():
     x("UPDATE items SET status='p2' WHERE tab='mf' AND status IN ('new','talk')")
     x("UPDATE items SET status='progress' WHERE tab='follow' AND status='talk'")  # "In talks" was removed
+    # Follow-ups now have Priority 1/2/3 like Mutual funds: old New / In progress / Waiting move to the stage, priority 2
+    x("UPDATE items SET stage=status, status='p2' WHERE tab='follow' AND status IN ('new','progress','waiting')")
     return True
 
 
