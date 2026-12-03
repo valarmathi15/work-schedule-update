@@ -822,7 +822,7 @@ def multi_add_form(tab, btn=None):
             st.error(ss[f"{tab}_err"])
 
 
-def reason_filter(tab, rows, hist, c1, c2):
+def reason_filter(tab, rows, hist, c1, c2, extra=None):
     """Pick a reason category (and then a reason) next to the Add item button; only those works are listed."""
     ss = st.session_state
 
@@ -832,18 +832,20 @@ def reason_filter(tab, rows, hist, c1, c2):
 
     cfg_cats = list(MF_REASONS if tab == "mf" else FU_REASONS)
     found = {parts(r)[0] for r in rows + hist if parts(r)[0]}
-    cats = ["All"] + cfg_cats + sorted(found - set(cfg_cats))
+    extra = extra or {}
+    cats = ["All"] + list(extra) + cfg_cats + sorted(found - set(cfg_cats))
     ck, rk = f"rc_{tab}", f"rr_{tab}"
     if ss.get(ck) not in cats:
         ss[ck] = "All"
-    pick = c1.selectbox("Reason category", cats, key=ck, format_func=lambda c: "All categories" if c == "All" else c)
+    pick = c1.selectbox("Filter" if extra else "Reason category", cats, key=ck,
+                        format_func=lambda c: extra.get(c) or ("All categories" if c == "All" else c))
     pr = "All"
-    if pick != "All":
+    if pick != "All" and pick not in extra:
         opts = ["All"] + sorted({parts(r)[1] for r in rows + hist if parts(r)[0] == pick and parts(r)[1]})
         if ss.get(rk) not in opts:
             ss[rk] = "All"
         pr = c2.selectbox("Reason", opts, key=rk, format_func=lambda z: "All reasons" if z == "All" else z)
-    ok = lambda r: pick == "All" or (parts(r)[0] == pick and (pr == "All" or parts(r)[1] == pr))
+    ok = lambda r: pick == "All" or pick in extra or (parts(r)[0] == pick and (pr == "All" or parts(r)[1] == pr))
     return [r for r in rows if ok(r)], [r for r in hist if ok(r)]
 
 
@@ -878,38 +880,40 @@ def tab_view(tab, search):
         rows = [r for r in rows if s in f"{r['grp']} {r['title']}".lower()]
         hist = [r for r in hist if s in f"{r['grp']} {r['title']}".lower()]
 
-    if has_reasons:
-        rows, hist = reason_filter(tab, rows, hist, f1, f2)
-    nc = {r["item_id"]: r["n"] for r in q("SELECT item_id, COUNT(*) n FROM notes GROUP BY item_id")}
-    toolbar(tab, nc)
-    st.subheader(cfg["nav"])
-    show_hist_only = False
-    present = sorted({r["status"] for r in rows}, key=lambda z: cfg["statuses"].index(z) if z in cfg["statuses"] else 99)
+    mf_tests = None
     if tab == "mf":
         today_s = date.today().isoformat()
-        # earliest due date first (no due date last); same date -> Priority 1, 2, 3
-        rows.sort(key=lambda r: (r["due"] is None, r["due"] or "",
-                                 cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99))
-        tests = {
-            "all": lambda r: True,
+        mf_tests = {
             "p1": lambda r: r["status"] == "p1",
             "p2": lambda r: r["status"] == "p2",
             "p3": lambda r: r["status"] == "p3",
             "progress": lambda r: r["due"] == today_s,
             "overdue": lambda r: bool(r["due"]) and r["due"] < today_s,
         }
-        names_f = {"all": "All", "p1": "Priority 1", "p2": "Priority 2", "p3": "Priority 3",
-                   "progress": "In progress (due today)", "overdue": "Overdue",
-                   "history": "Completed history"}
-        fopts = list(tests) + ["history"]
-        saved = st.session_state.get("flt_mf_v", "all")
-        pick = st.radio("Filter", fopts, index=fopts.index(saved) if saved in fopts else 0,
-                        format_func=lambda z: f"{names_f[z]} ({len(hist) if z == 'history' else sum(1 for r in rows if tests[z](r))})",
-                        horizontal=True, key="flt_mf2", label_visibility="collapsed")
-        st.session_state["flt_mf_v"] = pick
-        show_hist_only = pick == "history"
-        if not show_hist_only:
-            rows = [r for r in rows if tests[pick](r)]
+        mf_names = {"p1": "Priority 1", "p2": "Priority 2", "p3": "Priority 3",
+                    "progress": "In progress (due today)", "overdue": "Overdue"}
+        extra = {"All": f"All ({len(rows)})"}
+        for k, t in mf_tests.items():
+            extra["@" + k] = f"{mf_names[k]} ({sum(1 for r in rows if t(r))})"
+        extra["@history"] = f"Completed history ({len(hist)})"
+    else:
+        extra = None
+    if has_reasons:
+        rows, hist = reason_filter(tab, rows, hist, f1, f2, extra)
+    nc = {r["item_id"]: r["n"] for r in q("SELECT item_id, COUNT(*) n FROM notes GROUP BY item_id")}
+    toolbar(tab, nc)
+    st.subheader(cfg["nav"])
+    show_hist_only = False
+    present = sorted({r["status"] for r in rows}, key=lambda z: cfg["statuses"].index(z) if z in cfg["statuses"] else 99)
+    if tab == "mf":
+        # earliest due date first (no due date last); same date -> Priority 1, 2, 3
+        rows.sort(key=lambda r: (r["due"] is None, r["due"] or "",
+                                 cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99))
+        pick = st.session_state.get("rc_mf", "All")
+        if pick == "@history":
+            show_hist_only = True
+        elif pick.startswith("@"):
+            rows = [r for r in rows if mf_tests[pick[1:]](r)]
     else:  # status "tabs": every status is always listed, with how many works are in it
         opts = ["all"] + cfg["statuses"]
         saved = st.session_state.get(f"flt_{tab}_v", "all")
