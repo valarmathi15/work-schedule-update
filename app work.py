@@ -300,6 +300,18 @@ def on_done(i, key):
         log(it["tab"], it["title"], "Reopened", "", i)
 
 
+def on_complete(i):
+    it = get(i)
+    x("UPDATE items SET done_at=? WHERE id=?", (now(), i))
+    log(it["tab"], it["title"], "Completed", "", i)
+
+
+def on_reopen(i):
+    it = get(i)
+    x("UPDATE items SET done_at=NULL WHERE id=?", (i,))
+    log(it["tab"], it["title"], "Reopened", "", i)
+
+
 def on_status(i, key):
     it, new = get(i), st.session_state[key]
     x("UPDATE items SET status=? WHERE id=?", (new, i))
@@ -412,14 +424,14 @@ def render_item(it, tab, ncount=None):
     i = it["id"]
     done = bool(it["done_at"])
     late = (not done) and it["due"] and date.fromisoformat(it["due"]) < date.today()
-    c1, cs, c2, c3, c4 = st.columns([0.05, 0.05, 0.50, 0.22, 0.10], vertical_alignment="center")
-    c1.checkbox("Done", value=done, key=f"done_{i}", label_visibility="collapsed",
-                on_change=on_done, args=(i, f"done_{i}"))
+    cs, c2, c4, c3 = st.columns([0.05, 0.57, 0.08, 0.20], vertical_alignment="center")
     label = (f"**{it['grp']}** · " if it["grp"] else "") + it["title"]
     if it["kind"] and it["kind"] != "Project":
         label += f" _({it['kind']})_"
     c2.markdown(f"~~{label}~~" if done else label)
     meta = when_text(it)
+    if not done and it["status"] in LAB:
+        meta = LAB[it["status"]] + (" · " + meta if meta else "")
     if it["due"] and not done:
         if late:
             tag_txt = "🔴 Overdue, due "
@@ -434,12 +446,10 @@ def render_item(it, tab, ncount=None):
     total_notes = len(notes) if ncount is None else ncount.get(i, 0)
     unread = max(total_notes - (it["seen_notes"] or 0), 0)
     if done:
-        c3.success("Done")
+        c3.button("↩ Reopen", key=f"reo_{i}", on_click=on_reopen, args=(i,), use_container_width=True)
     else:
-        sts = CFG[tab]["statuses"]
-        c3.selectbox("Status", sts, index=sts.index(it["status"]) if it["status"] in sts else 0,
-                     format_func=LAB.get, key=f"st_{i}", label_visibility="collapsed",
-                     on_change=on_status, args=(i, f"st_{i}"))
+        c3.button("✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,), use_container_width=True,
+                  help="Mark this work as completed")
     # one select box per task; the common buttons at the top act on the selected task
     st.session_state[f"sel_{i}"] = (st.session_state.get("sel_item") == i)
     cs.checkbox("Select", key=f"sel_{i}", label_visibility="collapsed",
@@ -457,6 +467,10 @@ def render_item(it, tab, ncount=None):
         w2.button("Yes, delete", key=f"rmy_{i}", type="primary", on_click=on_remove, args=(i,))
         w3.button("Cancel", key=f"rmn_{i}", on_click=lambda k=ckey: st.session_state.update({k: False}))
     if is_open:
+        if not done:
+            sts = CFG[tab]["statuses"]
+            st.selectbox("Status / priority", sts, index=sts.index(it["status"]) if it["status"] in sts else 0,
+                         format_func=LAB.get, key=f"st_{i}", on_change=on_status, args=(i, f"st_{i}"))
         d1, d2 = st.columns(2)
         d1.date_input("Added date", value=date.fromisoformat(it["added"]) if it["added"] else None,
                       key=f"ad_{i}", on_change=on_date, args=(i, "added", f"ad_{i}"))
@@ -993,6 +1007,13 @@ if mode == "Team overview":
 else:
     st.title(f"Work Tracker · {emp()}")
     st.caption(date.today().strftime("%A, %d %B %Y"))
+    st.markdown("""<style>
+    [class*="st-key-cmp_"] button{background:linear-gradient(135deg,#34d399,#059669);border:none;border-radius:999px;
+        box-shadow:0 3px 10px rgba(5,150,105,.35);transition:all .15s ease}
+    [class*="st-key-cmp_"] button p{color:#fff;font-weight:600}
+    [class*="st-key-cmp_"] button:hover{transform:translateY(-1px) scale(1.04);box-shadow:0 6px 16px rgba(5,150,105,.45)}
+    [class*="st-key-reo_"] button{border-radius:999px;border:1px dashed #9ca3af}
+    </style>""", unsafe_allow_html=True)
     # only the selected section is loaded (st.tabs would load all of them on every click)
     sections = ["Overview"] + [c["nav"] for c in CFG.values()] + ["Activity log"]
     sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
