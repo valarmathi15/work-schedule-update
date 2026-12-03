@@ -32,6 +32,7 @@ CFG = {
     "mf": dict(nav="Mutual funds", tag="Client", ph="Status or action, e.g. SIP missed, informed",
                statuses=["p1", "p2", "p3"]),
 }
+MF_STAGES = ["new", "progress", "waiting"]  # Mutual funds: status, kept separate from its priority
 LAB = {"open": "Planned", "pending": "Pending", "placed": "Order placed", "future": "Future",
        "talk": "In talks", "new": "New", "incomplete": "Incomplete",
        "p1": "Priority 1", "p2": "Priority 2", "p3": "Priority 3",
@@ -85,7 +86,7 @@ DB_URL = _db_url()
 PG_SCHEMA = """
 CREATE TABLE IF NOT EXISTS items(
     id SERIAL PRIMARY KEY, tab TEXT, grp TEXT, title TEXT, kind TEXT, status TEXT, added TEXT,
-    due TEXT, done_at TEXT, created_at TEXT, owner TEXT, seen_notes INTEGER DEFAULT 0, reason TEXT, step TEXT, step_at TEXT);
+    due TEXT, done_at TEXT, created_at TEXT, owner TEXT, seen_notes INTEGER DEFAULT 0, reason TEXT, step TEXT, step_at TEXT, stage TEXT);
 CREATE TABLE IF NOT EXISTS notes(id SERIAL PRIMARY KEY, item_id INTEGER, ts TEXT, text TEXT);
 CREATE TABLE IF NOT EXISTS daily(id SERIAL PRIMARY KEY, title TEXT, owner TEXT);
 CREATE TABLE IF NOT EXISTS daily_log(day TEXT, daily_id INTEGER, PRIMARY KEY(day, daily_id));
@@ -107,6 +108,7 @@ class PGConn:
         cur.execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS reason TEXT")
         cur.execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS step TEXT")
         cur.execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS step_at TEXT")
+        cur.execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS stage TEXT")
         cur.close()
 
     def _connect(self):
@@ -190,7 +192,7 @@ def conn():
     for t in ("items", "daily", "log"):
         if "owner" not in [r[1] for r in c.execute(f"PRAGMA table_info({t})")]:
             c.execute(f"ALTER TABLE {t} ADD COLUMN owner TEXT")
-    for col in ("reason", "step", "step_at"):
+    for col in ("reason", "step", "step_at", "stage"):
         if col not in [r[1] for r in c.execute("PRAGMA table_info(items)")]:
             c.execute(f"ALTER TABLE items ADD COLUMN {col} TEXT")
     if "seen_notes" not in [r[1] for r in c.execute("PRAGMA table_info(items)")]:
@@ -313,20 +315,27 @@ def on_done(i, key):
 
 
 def on_step_save(i):
-    """Toolbar Status popover: save the new status together with the step the employee has taken."""
+    """Toolbar Status popover: save status (and priority for Mutual funds) together with the step taken."""
     ss = st.session_state
     it = get(i)
+    is_mf = it["tab"] == "mf"
     new = ss.get(f"tbst_{i}", it["status"])
+    old_stage = it["stage"] or "new"
+    new_stage = ss.get(f"tbstg_{i}", old_stage) if is_mf else it["stage"]
     step = ss.get(f"tbstep_{i}", "").strip()
-    if new in ("progress", "waiting") and not step:
+    if (new_stage if is_mf else new) in ("progress", "waiting") and not step:
         ss["step_err"] = i
         return
     ss.pop("step_err", None)
     old_step = it["step"] or ""
     step_at = now() if (step and step != old_step) else it["step_at"]
-    x("UPDATE items SET status=?, step=?, step_at=? WHERE id=?", (new, step or None, step_at if step else None, i))
+    x("UPDATE items SET status=?, stage=?, step=?, step_at=? WHERE id=?",
+      (new, new_stage, step or None, step_at if step else None, i))
     if new != it["status"]:
-        log(it["tab"], it["title"], "Status changed", f"{LAB.get(it['status'], it['status'])} → {LAB[new]}", i)
+        log(it["tab"], it["title"], "Priority changed" if is_mf else "Status changed",
+            f"{LAB.get(it['status'], it['status'])} → {LAB[new]}", i)
+    if is_mf and new_stage != old_stage:
+        log(it["tab"], it["title"], "Status changed", f"{LAB[old_stage]} → {LAB[new_stage]}", i)
     if step and step != old_step:
         log(it["tab"], it["title"], "Step updated", step, i)
 
@@ -469,12 +478,17 @@ def toolbar(tab, ncount):
                        on_click=on_msg_toggle, args=(sel,), use_container_width=True)
         cols[2].button("➕ Details", key="tb_det", disabled=it is None, help="Dates and assignee",
                        on_click=toggle_key, args=(f"open_{sel}",), use_container_width=True)
-        with cols[3].popover("🔄 " + ("Priority" if tab == "mf" else "Status"), disabled=it is None,
+        with cols[3].popover("🔄 Status", disabled=it is None,
                              use_container_width=True):
             if it:
                 sts = CFG[tab]["statuses"]
-                st.radio("Status", sts, index=sts.index(it["status"]) if it["status"] in sts else 0,
-                         format_func=LAB.get, key=f"tbst_{sel}")
+                st.radio("Priority" if tab == "mf" else "Status", sts,
+                         index=sts.index(it["status"]) if it["status"] in sts else 0,
+                         format_func=LAB.get, key=f"tbst_{sel}", horizontal=(tab == "mf"))
+                if tab == "mf":
+                    cur_stage = it["stage"] if it["stage"] in MF_STAGES else "new"
+                    st.radio("Status", MF_STAGES, index=MF_STAGES.index(cur_stage), format_func=LAB.get,
+                             key=f"tbstg_{sel}", horizontal=True)
                 kst = f"tbstep_{sel}"
                 if kst not in ss:
                     ss[kst] = it["step"] or ""
@@ -500,7 +514,11 @@ def render_item(it, tab, ncount=None):
     c2.markdown(f"~~{label}~~" if done else label)
     meta = when_text(it)
     if not done and it["status"] in LAB:
-        meta = f":{STATUS_COL.get(it['status'], 'gray')}[**{LAB[it['status']]}**]" + (" · " + meta if meta else "")
+        badge = f":{STATUS_COL.get(it['status'], 'gray')}[**{LAB[it['status']]}**]"
+        if tab == "mf":
+            stg = it["stage"] if it["stage"] in MF_STAGES else "new"
+            badge += f" · :{STATUS_COL.get(stg, 'gray')}[**{LAB[stg]}**]"
+        meta = badge + (" · " + meta if meta else "")
     if it["due"] and not done:
         if late:
             tag_txt = "🔴 Overdue, due "
@@ -887,6 +905,15 @@ def tab_view(tab, search):
                         horizontal=True, key="flt_mf2", label_visibility="collapsed")
         st.session_state["flt_mf_v"] = pick
         rows = [r for r in rows if tests[pick](r)]
+        stg_of = lambda r: r["stage"] if r["stage"] in MF_STAGES else "new"
+        sopts = ["all"] + MF_STAGES
+        ssaved = st.session_state.get("flt_mfs_v", "all")
+        spick = st.radio("Status: what are they doing now?", sopts, index=sopts.index(ssaved) if ssaved in sopts else 0,
+                         format_func=lambda z: f"All ({len(rows)})" if z == "all"
+                         else f"{LAB[z]} ({sum(1 for r in rows if stg_of(r) == z)})",
+                         horizontal=True, key="flt_mfs_w")
+        st.session_state["flt_mfs_v"] = spick
+        rows = [r for r in rows if spick == "all" or stg_of(r) == spick]
     else:  # status "tabs": every status is always listed, with how many works are in it
         opts = ["all"] + cfg["statuses"]
         saved = st.session_state.get(f"flt_{tab}_v", "all")
@@ -988,10 +1015,10 @@ def activity_log():
 def export_excel():
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        cols = ["owner", "grp", "title", "reason", "kind", "status", "step", "added", "due", "done_at"]
+        cols = ["owner", "grp", "title", "reason", "kind", "status", "stage", "step", "added", "due", "done_at"]
         for t, cfg in CFG.items():
             df = pd.DataFrame([dict(r) for r in q(f"SELECT {','.join(cols)} FROM items WHERE tab=? ORDER BY owner", (t,))], columns=cols)
-            df.columns = ["Employee", "Project/Client", "Task/Plan", "Reason", "Type", "Status", "Latest step", "Added", "Due", "Completed at"]
+            df.columns = ["Employee", "Project/Client", "Task/Plan", "Reason", "Type", "Status", "Mutual funds status", "Latest step", "Added", "Due", "Completed at"]
             df.to_excel(w, sheet_name=cfg["nav"], index=False)
         lc = ["ts", "owner", "tab", "title", "action", "detail"]
         pd.DataFrame([dict(r) for r in q(f"SELECT {','.join(lc)} FROM log ORDER BY id DESC")], columns=lc).to_excel(
@@ -1023,7 +1050,7 @@ def team_overview(employees):
     st.subheader("Open items")
     rows = q("SELECT * FROM items WHERE done_at IS NULL ORDER BY owner, (due IS NULL), due")
     open_df = [{"Employee": r["owner"], "Section": CFG[r["tab"]]["nav"], "Project / client": r["grp"], "Task": r["title"],
-                "Status": LAB.get(r["status"]), "Latest step": r["step"], "Added": r["added"], "Due": r["due"],
+                "Status": LAB.get(r["status"], "") + (f" · {LAB[r['stage'] if r['stage'] in MF_STAGES else 'new']}" if r["tab"] == "mf" else ""), "Latest step": r["step"], "Added": r["added"], "Due": r["due"],
                 "Open days": (today - date.fromisoformat(r["added"])).days if r["added"] else None}
                for r in rows if r["owner"] in pick]
     if open_df:
