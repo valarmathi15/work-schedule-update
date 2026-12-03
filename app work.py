@@ -372,7 +372,7 @@ def on_msg_toggle(i):
         x("UPDATE items SET seen_notes=(SELECT COUNT(*) FROM notes WHERE item_id=?) WHERE id=?", (i, i))
 
 
-def render_item(it, tab):
+def render_item(it, tab, ncount=None):
     i = it["id"]
     done = bool(it["done_at"])
     late = (not done) and it["due"] and date.fromisoformat(it["due"]) < date.today()
@@ -393,9 +393,10 @@ def render_item(it, tab):
             tag_txt = "Due "
         meta += (" · " if meta else "") + tag_txt + fmt_d(it["due"])
     c2.caption(meta)
-    notes = q("SELECT * FROM notes WHERE item_id=? ORDER BY id", (i,))
     m_open = st.session_state.get(f"mopen_{i}", False)
-    unread = max(len(notes) - (it["seen_notes"] or 0), 0)
+    notes = q("SELECT * FROM notes WHERE item_id=? ORDER BY id", (i,)) if (m_open or ncount is None) else []
+    total_notes = len(notes) if ncount is None else ncount.get(i, 0)
+    unread = max(total_notes - (it["seen_notes"] or 0), 0)
     if done:
         c3.success("Done")
     else:
@@ -663,6 +664,7 @@ def tab_view(tab, search):
         rows = [r for r in rows if s in f"{r['grp']} {r['title']}".lower()]
         hist = [r for r in hist if s in f"{r['grp']} {r['title']}".lower()]
 
+    nc = {r["item_id"]: r["n"] for r in q("SELECT item_id, COUNT(*) n FROM notes GROUP BY item_id")}
     st.subheader(cfg["nav"])
     present = sorted({r["status"] for r in rows}, key=lambda z: cfg["statuses"].index(z) if z in cfg["statuses"] else 99)
     if tab == "mf":
@@ -688,7 +690,7 @@ def tab_view(tab, search):
         rows = [r for r in rows if pick == "all" or r["status"] == pick]
     if rows:
         for r in rows:
-            render_item(r, tab)
+            render_item(r, tab, nc)
             st.divider()
     else:
         st.info("Nothing open here yet. Add your first item above.")
@@ -696,7 +698,7 @@ def tab_view(tab, search):
     st.subheader("Completed history")
     if hist:
         for r in hist:
-            render_item(r, tab)
+            render_item(r, tab, nc)
             st.divider()
     else:
         st.caption("Nothing completed yet. Tick an item and it moves here with the added date, completed date and days taken.")
@@ -836,9 +838,14 @@ def add_emp():
 
 
 # old Mutual funds items used New / In talks; move them to Priority 2 once
-x("UPDATE items SET status='p2' WHERE tab='mf' AND status IN ('new','talk')")
+@st.cache_resource
+def _migrate_once():
+    x("UPDATE items SET status='p2' WHERE tab='mf' AND status IN ('new','talk')")
+    return True
 
-employees = [r["name"] for r in q("SELECT name FROM employees ORDER BY name")]
+
+_migrate_once()
+
 with st.sidebar:
     st.header("Team")
     st.text_input("➕ Add employee: type name, press Enter", key="new_emp", on_change=add_emp)
@@ -863,13 +870,18 @@ with st.sidebar:
                    "otherwise nobody can delete or reassign tasks.")
     mode = "Team overview" if st.session_state["view"] == TEAM else "Employee work"
     search = st.text_input("Search tabs") if mode == "Employee work" else ""
-    try:
-        st.download_button("Download all as Excel", export_excel(), file_name="work_tracker.xlsx",
-                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    except ImportError:
-        rows = q("SELECT owner,tab,grp,title,kind,status,added,due,done_at FROM items")
-        st.download_button("Download all as CSV", pd.DataFrame([dict(r) for r in rows]).to_csv(index=False),
-                           file_name="work_tracker.csv", mime="text/csv")
+    # built only when asked, so it does not slow down every click
+    if st.session_state.get("xl_ready"):
+        try:
+            st.download_button("⬇ Download Excel", export_excel(), file_name="work_tracker.xlsx",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               on_click=lambda: st.session_state.update({"xl_ready": False}))
+        except ImportError:
+            rows = q("SELECT owner,tab,grp,title,kind,status,added,due,done_at FROM items")
+            st.download_button("⬇ Download CSV", pd.DataFrame([dict(r) for r in rows]).to_csv(index=False),
+                               file_name="work_tracker.csv", mime="text/csv")
+    else:
+        st.button("Download all as Excel", on_click=lambda: st.session_state.update({"xl_ready": True}))
     if DB_URL:
         st.success("✅ Permanent database connected. Data will not be lost.")
     else:
@@ -888,11 +900,13 @@ if mode == "Team overview":
 else:
     st.title(f"Work Tracker · {emp()}")
     st.caption(date.today().strftime("%A, %d %B %Y"))
-    tabs = st.tabs(["Overview"] + [c["nav"] for c in CFG.values()] + ["Activity log"])
-    with tabs[0]:
+    # only the selected section is loaded (st.tabs would load all of them on every click)
+    sections = ["Overview"] + [c["nav"] for c in CFG.values()] + ["Activity log"]
+    sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
+    st.divider()
+    if sel == "Overview":
         overview()
-    for t, tb in zip(CFG, tabs[1:-1]):
-        with tb:
-            tab_view(t, search)
-    with tabs[-1]:
+    elif sel == "Activity log":
         activity_log()
+    else:
+        tab_view(next(t for t, c in CFG.items() if c["nav"] == sel), search)
