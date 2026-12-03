@@ -562,9 +562,9 @@ def render_item(it, tab, ncount=None):
         # Status = what they are doing now (stage + the step taken), always one line
         step_txt = it["step"] or ""
         tip = (step_txt + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] and step_txt else "")) or LAB[sg]
-        cells += (f"<div style='min-width:0'><div style='{LBL}'>Status</div>"
-                  f"<div style='{ONE}' title='{html.escape(tip)}'><span style='color:{sc};font-weight:800'>● {html.escape(LAB[sg])}</span>"
-                  + (f"<span style='font-weight:500'> · {html.escape(step_txt)}</span>" if step_txt else "") + "</div></div>")
+        status_cell = (f"<div style='min-width:0;grid-column:1/-1'><div style='{LBL}'>Status</div>"
+                       f"<div style='{ONE}' title='{html.escape(tip)}'><span style='color:{sc};font-weight:800'>● {html.escape(LAB[sg])}</span>"
+                       + (f"<span style='font-weight:500'> · {html.escape(step_txt)}</span>" if step_txt else "") + "</div></div>")
         # Due = ALWAYS shown: Completed / Overdue / Due today / Due <date> / No due date
         today_d = date.today()
         if done:
@@ -584,7 +584,8 @@ def render_item(it, tab, ncount=None):
                 d_txt, d_col = f"🟢 Due {dd.strftime('%d %b')}", "#16a34a"
         cells += (f"<div style='min-width:0'><div style='{LBL}'>Due</div>"
                   f"<div style='{ONE};color:{d_col}' title='{html.escape(d_tip)}'>{html.escape(d_txt)}</div></div>")
-        cols_css += " minmax(0,.8fr) minmax(0,3fr) minmax(150px,1.2fr)"
+        cells += status_cell  # full-width 2nd line: Status text always fully visible, in one line
+        cols_css += " minmax(88px,.7fr) minmax(170px,1.1fr)"
         c2.markdown(f"<div style='display:grid;grid-template-columns:{cols_css};gap:.2rem .8rem;{deco}'>{cells}</div>",
                     unsafe_allow_html=True)
         grid_meta = not done
