@@ -896,6 +896,12 @@ def tab_view(tab, search):
         for k, t in mf_tests.items():
             extra["@" + k] = f"{mf_names[k]} ({sum(1 for r in rows if t(r))})"
         extra["@history"] = f"Completed history ({len(hist)})"
+    elif tab == "follow":  # Follow-ups: statuses + history live in the same dropdown
+        mf_tests = {z: (lambda r, z=z: r["status"] == z) for z in cfg["statuses"]}
+        extra = {"All": f"All ({len(rows)})"}
+        for z, t in mf_tests.items():
+            extra["@" + z] = f"{LAB[z]} ({sum(1 for r in rows if t(r))})"
+        extra["@history"] = f"Completed history ({len(hist)})"
     else:
         extra = None
     if has_reasons:
@@ -905,11 +911,11 @@ def tab_view(tab, search):
     st.subheader(cfg["nav"])
     show_hist_only = False
     present = sorted({r["status"] for r in rows}, key=lambda z: cfg["statuses"].index(z) if z in cfg["statuses"] else 99)
-    if tab == "mf":
-        # earliest due date first (no due date last); same date -> Priority 1, 2, 3
-        rows.sort(key=lambda r: (r["due"] is None, r["due"] or "",
-                                 cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99))
-        pick = st.session_state.get("rc_mf", "All")
+    if tab in ("mf", "follow"):
+        if tab == "mf":  # earliest due date first (no due date last); same date -> Priority 1, 2, 3
+            rows.sort(key=lambda r: (r["due"] is None, r["due"] or "",
+                                     cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99))
+        pick = st.session_state.get(f"rc_{tab}", "All")
         if pick == "@history":
             show_hist_only = True
         elif pick.startswith("@"):
@@ -940,7 +946,7 @@ def tab_view(tab, search):
         else:
             st.caption("Nothing completed yet. Tick an item and it moves here with the added date, completed date and days taken.")
 
-    if tab == "mf":  # Mutual funds: "Completed history" is one of the filter tabs
+    if tab in ("mf", "follow"):  # "Completed history" is one of the dropdown options
         if show_hist_only:
             show_history()
         else:
