@@ -522,42 +522,56 @@ def render_item(it, tab, ncount=None):
     i = it["id"]
     done = bool(it["done_at"])
     late = (not done) and it["due"] and date.fromisoformat(it["due"]) < date.today()
-    widths = [0.04, 0.78, 0.03, 0.15] if tab == "mf" else [0.05, 0.57, 0.08, 0.20]  # Mutual funds: wide, one-line row
+    widths = [0.04, 0.78, 0.03, 0.15] if tab in DUAL else [0.05, 0.57, 0.08, 0.20]  # Mutual funds: wide, one-line row
     cs, c2, c4, c3 = st.columns(widths, vertical_alignment="center")
     ttl, rsn = split_reason(it)
     label = (f"**{it['grp']}** · " if it["grp"] else "") + ttl
     if it["kind"] and it["kind"] != "Project":
         label += f" _({it['kind']})_"
-    if tab == "mf" and it["grp"]:
-        # Mutual funds: Client / ID / Fund / Amount as neat labelled cells
-        m = re.match(r"^\s*(\S+)\s*\((.*?)\)\s*$", re.sub(r"\s+", " ", it["grp"]))
-        cid, cname = (m.group(1), m.group(2).strip()) if m else ("", re.sub(r"\s+", " ", it["grp"]).strip())
-        m2 = re.match(r"^(.*) · (₹[\d,]+)$", ttl)
-        fund, amt = (m2.group(1), m2.group(2)) if m2 else (ttl, "")
+    grid_meta = False
+    if tab in DUAL and (tab == "follow" or it["grp"]):
+        # Mutual funds / Follow-ups: one neat row of labelled cells (every cell max 2 lines)
         LBL = "font-size:.64rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em"
-        VAL = "font-weight:600;font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
+        VAL = ("font-weight:600;font-size:.88rem;line-height:1.25;overflow:hidden;display:-webkit-box;"
+               "-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word")
         cell = lambda k, v, tip="": (f"<div style='min-width:0'><div style='{LBL}'>{k}</div>"
                                      f"<div style='{VAL}' title='{html.escape(tip or v)}'>{html.escape(v) if v else '—'}</div></div>")
         deco = "text-decoration:line-through;opacity:.6;" if done else ""
         r_cat, _, r_why = (rsn or "").partition(" → ")
-        cells = (cell("Client", cname) + cell("ID", cid) + cell("Fund", fund) + cell("Amount", amt)
-                 + cell("Reason", r_why, f"{r_cat} → {r_why}" if r_why else ""))
-        if not done:  # status goes into the same row, so no extra line under the work
+        reason_cell = cell("Reason", r_why, f"{r_cat} → {r_why}" if r_why else "")
+        grp_clean = re.sub(r"\s+", " ", it["grp"] or "").strip()
+        if tab == "mf":
+            m = re.match(r"^(\S+) ?\((.*?)\)$", grp_clean)
+            cid, cname = (m.group(1), m.group(2).strip()) if m else ("", grp_clean)
+            m2 = re.match(r"^(.*) · (₹[\d,]+)$", ttl)
+            fund, amt = (m2.group(1), m2.group(2)) if m2 else (ttl, "")
+            cells = cell("Client", cname) + cell("ID", cid) + cell("Fund", fund) + cell("Amount", amt) + reason_cell
+            cols_css = "1.1fr 1.1fr 1.7fr .8fr 1.4fr"
+        else:
+            cells = cell("Client", grp_clean) + cell("Task", ttl) + reason_cell
+            cols_css = "1.1fr 2fr 1.5fr"
+        if not done:
             pc = {"p1": "#dc2626", "p2": "#c2410c", "p3": "#16a34a"}.get(it["status"], "#6b7280")
             sg = it["stage"] if it["stage"] in MF_STAGES else "new"
             sc = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626"}[sg]
+            cells += (f"<div style='min-width:0'><div style='{LBL}'>Priority</div>"
+                      f"<div style='{VAL};color:{pc};font-weight:700'>{html.escape(LAB.get(it['status'], ''))}</div></div>")
+            # Status = what they are doing now (stage + the step taken)
+            step_txt = it["step"] or ""
+            tip = (step_txt + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] and step_txt else "")) or LAB[sg]
             cells += (f"<div style='min-width:0'><div style='{LBL}'>Status</div>"
-                      f"<div style='{VAL};font-weight:700'><span style='color:{pc}'>{html.escape(LAB.get(it['status'], ''))}</span>"
-                      f" · <span style='color:{sc}'>{html.escape(LAB[sg])}</span></div></div>")
+                      f"<div style='{VAL}' title='{html.escape(tip)}'><span style='color:{sc};font-weight:800'>● {html.escape(LAB[sg])}</span>"
+                      + (f"<span style='font-weight:500'> · {html.escape(step_txt)}</span>" if step_txt else "") + "</div></div>")
+            cols_css += " .9fr 2.2fr"
             if it["due"]:
                 dtag = "🔴 " if late else ("🟡 " if it["due"] == date.today().isoformat() else "")
                 cells += cell("Due", dtag + date.fromisoformat(it["due"]).strftime("%d %b"), fmt_d(it["due"]))
-        c2.markdown("<div style='display:grid;grid-template-columns:1.1fr 1.1fr 2fr .8fr 1.4fr 1.3fr .9fr;gap:.2rem .8rem;" + deco + "'>"
-                    + cells + "</div>", unsafe_allow_html=True)
+                cols_css += " .8fr"
+        c2.markdown(f"<div style='display:grid;grid-template-columns:{cols_css};gap:.2rem .8rem;{deco}'>{cells}</div>",
+                    unsafe_allow_html=True)
         grid_meta = not done
     else:
         c2.markdown(f"~~{label}~~" if done else label)
-        grid_meta = False
     meta = when_text(it)
     if not done and it["status"] in LAB:
         badge = f":{STATUS_COL.get(it['status'], 'gray')}[**{LAB[it['status']]}**]"
@@ -575,7 +589,7 @@ def render_item(it, tab, ncount=None):
         meta += (" · " if meta else "") + tag_txt + fmt_d(it["due"])
     if not grid_meta:
         c2.caption(meta)
-    if it["step"]:
+    if it["step"] and not grid_meta:
         # bright box: which status the work is in + the step taken
         stg_key = (it["stage"] if it["stage"] in MF_STAGES else "new") if tab in DUAL else it["status"]
         hexes = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626", "talk": "#ea580c",
