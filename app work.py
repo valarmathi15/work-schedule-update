@@ -535,7 +535,8 @@ def split_client_id(grp):
 
 COLW = {}  # per tab: column widths (in characters) so every row lines up
 DUAL_CAP = {"client": 22, "id": 14, "fund": 28, "amount": 10, "task": 30, "reason": 30,
-            "priority": 10, "due": 17, "status": 46}
+            "priority": 10, "due": 17, "status": 90}   # status: practically never cut
+DUAL_MIN = {"client": 8, "task": 12, "fund": 14, "reason": 12}   # only these may shrink (with ...), Status never does
 
 
 def dual_cells(it, tab):
@@ -594,7 +595,7 @@ def calc_colw(tab, items):
     for k in range(len(all_cells[0])):
         key = all_cells[0][k]["key"]
         longest = max(len(c[k]["text"]) for c in all_cells)
-        out.append(min(DUAL_CAP[key], max(longest, 4)) * 1.1 + 1)
+        out.append(min(DUAL_CAP[key], max(longest, 4)) * 1.05 + 0.6)
     return out
 
 
@@ -613,7 +614,7 @@ def render_item(it, tab, ncount=None):
         # Mutual funds / Follow-ups: ONE line per work, nothing wrapped, nothing hidden
         cells, widths_ch = dual_cells(it, tab), COLW.get(tab)
         if not widths_ch or len(widths_ch) != len(cells):
-            widths_ch = [min(DUAL_CAP[c["key"]], max(len(c["text"]), 4)) * 1.1 + 1 for c in cells]
+            widths_ch = [min(DUAL_CAP[c["key"]], max(len(c["text"]), 4)) * 1.05 + 0.6 for c in cells]
         LBL = "font-size:.62rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap"
         CELL = "font-weight:600;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
         deco = "text-decoration:line-through;opacity:.6;" if done else ""
@@ -628,11 +629,19 @@ def render_item(it, tab, ncount=None):
                 style = CELL + (f";color:{c['color']}" if c.get("color") else "")
             out += (f"<div style='min-width:0'><div style='{LBL}'>{c['label']}</div>"
                     f"<div style='{style}' title='{html.escape(c['tip'] or c['text'])}'>{inner}</div></div>")
-        cols_css = " ".join(f"{w:.1f}ch" for w in widths_ch[:-1]) + " minmax(0,1fr)"
-        total = sum(widths_ch)
+        tracks, need = [], 0.0
+        for c, w in zip(cells, widths_ch):
+            k = c["key"]
+            if k == "status":
+                tracks.append(f"{w:.1f}ch"); need += w              # Status: width of the longest status of this tab, never shrinks
+            elif k in DUAL_MIN:
+                tracks.append(f"minmax({DUAL_MIN[k]}ch,{w:.1f}ch)"); need += min(w, DUAL_MIN[k])
+            else:
+                tracks.append(f"{w:.1f}ch"); need += w
+        cols_css = " ".join(tracks)
         gaps = (len(cells) - 1) * 8
-        # text shrinks a little on a narrow screen so the whole row always fits on one line
-        fs = f"font-size:.82rem;font-size:clamp(.66rem,calc((100cqw - {gaps}px) / {total * 0.6:.1f}),.9rem)"
+        # if even that is too wide, the whole row's text gets a little smaller so Status is never cut
+        fs = f"font-size:.82rem;font-size:clamp(.58rem,calc((100cqw - {gaps}px) / {need * 0.56:.1f}),.88rem)"
         c2.markdown(f"<div style='container-type:inline-size;width:100%'><div style='display:grid;"
                     f"grid-template-columns:{cols_css};column-gap:.5rem;align-items:center;{fs};{deco}'>{out}</div></div>",
                     unsafe_allow_html=True)
