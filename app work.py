@@ -590,7 +590,7 @@ def on_mf_add():
     st.toast(f"{len(titles)} fund item{'s' if len(titles) > 1 else ''} added")
 
 
-def mf_add_form():
+def mf_add_form(btn=None):
     """Add box for Mutual funds: one client, one or more funds. No st.form, so the reason list follows the category."""
     ss = st.session_state
     ss.setdefault("mf_show", False)
@@ -599,7 +599,7 @@ def mf_add_form():
         ss["mf_show"] = not ss["mf_show"]
         ss.pop("mf_err", None)
 
-    st.button("✖ Close" if ss["mf_show"] else "➕ Add item", key="mf_toggle", on_click=toggle)
+    (btn or st).button("✖ Close" if ss["mf_show"] else "➕ Add item", key="mf_toggle", on_click=toggle)
     if not ss["mf_show"]:
         return
     if "mf_rows" not in ss:
@@ -718,7 +718,7 @@ def on_mt_add(tab):
     st.toast(f"{len(tasks)} task{'s' if len(tasks) > 1 else ''} added")
 
 
-def multi_add_form(tab):
+def multi_add_form(tab, btn=None):
     """Add box with one client and many tasks. A Streamlit widget form can't grow rows, so plain widgets are used."""
     ss = st.session_state
     cfg = CFG[tab]
@@ -728,7 +728,7 @@ def multi_add_form(tab):
         ss[f"{tab}_show"] = not ss[f"{tab}_show"]
         ss.pop(f"{tab}_err", None)
 
-    st.button("✖ Close" if ss[f"{tab}_show"] else "➕ Add item", key=f"{tab}_toggle", on_click=toggle)
+    (btn or st).button("✖ Close" if ss[f"{tab}_show"] else "➕ Add item", key=f"{tab}_toggle", on_click=toggle)
     if not ss[f"{tab}_show"]:
         return
     if f"{tab}_rows" not in ss:
@@ -764,12 +764,42 @@ def multi_add_form(tab):
             st.error(ss[f"{tab}_err"])
 
 
+def reason_filter(tab, rows, hist, c1, c2):
+    """Pick a reason category (and then a reason) next to the Add item button; only those works are listed."""
+    ss = st.session_state
+
+    def parts(r):
+        cat, _, rr = (split_reason(r)[1] or "").partition(" → ")
+        return cat, rr
+
+    cfg_cats = list(MF_REASONS if tab == "mf" else FU_REASONS)
+    found = {parts(r)[0] for r in rows + hist if parts(r)[0]}
+    cats = ["All"] + cfg_cats + sorted(found - set(cfg_cats))
+    ck, rk = f"rc_{tab}", f"rr_{tab}"
+    if ss.get(ck) not in cats:
+        ss[ck] = "All"
+    pick = c1.selectbox("Reason category", cats, key=ck, format_func=lambda c: "All categories" if c == "All" else c)
+    pr = "All"
+    if pick != "All":
+        opts = ["All"] + sorted({parts(r)[1] for r in rows + hist if parts(r)[0] == pick and parts(r)[1]})
+        if ss.get(rk) not in opts:
+            ss[rk] = "All"
+        pr = c2.selectbox("Reason", opts, key=rk, format_func=lambda z: "All reasons" if z == "All" else z)
+    ok = lambda r: pick == "All" or (parts(r)[0] == pick and (pr == "All" or parts(r)[1] == pr))
+    return [r for r in rows if ok(r)], [r for r in hist if ok(r)]
+
+
 def tab_view(tab, search):
     cfg = CFG[tab]
+    has_reasons = tab in ("mf", "follow")
+    if has_reasons:  # Add item button with the reason filter right beside it
+        bcol, f1, f2 = st.columns([0.16, 0.42, 0.42], vertical_alignment="bottom")
+    else:
+        bcol = f1 = f2 = None
     if tab == "mf":
-        mf_add_form()
+        mf_add_form(bcol)
     elif tab in MULTI_TABS:
-        multi_add_form(tab)
+        multi_add_form(tab, bcol)
     else:
       with st.form(f"add_{tab}", clear_on_submit=True):
         a, b = st.columns([1, 3])
@@ -790,6 +820,8 @@ def tab_view(tab, search):
         rows = [r for r in rows if s in f"{r['grp']} {r['title']}".lower()]
         hist = [r for r in hist if s in f"{r['grp']} {r['title']}".lower()]
 
+    if has_reasons:
+        rows, hist = reason_filter(tab, rows, hist, f1, f2)
     nc = {r["item_id"]: r["n"] for r in q("SELECT item_id, COUNT(*) n FROM notes GROUP BY item_id")}
     toolbar(tab, nc)
     st.subheader(cfg["nav"])
@@ -809,8 +841,11 @@ def tab_view(tab, search):
         }
         names_f = {"all": "All", "p1": "Priority 1", "p2": "Priority 2", "p3": "Priority 3",
                    "progress": "In progress (due today)", "overdue": "Overdue"}
-        pick = st.radio("Filter", list(tests), format_func=lambda z: f"{names_f[z]} ({sum(1 for r in rows if tests[z](r))})",
+        saved = st.session_state.get("flt_mf_v", "all")
+        pick = st.radio("Filter", list(tests), index=list(tests).index(saved) if saved in tests else 0,
+                        format_func=lambda z: f"{names_f[z]} ({sum(1 for r in rows if tests[z](r))})",
                         horizontal=True, key="flt_mf2", label_visibility="collapsed")
+        st.session_state["flt_mf_v"] = pick
         rows = [r for r in rows if tests[pick](r)]
     elif len(present) > 1:
         pick = st.radio("Filter", ["all"] + present, format_func=lambda z: "All" if z == "all" else LAB[z],
