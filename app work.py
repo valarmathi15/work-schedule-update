@@ -26,7 +26,7 @@ CFG = {
     "work": dict(nav="Work plan", tag="Project or skill name", ph="Task, e.g. Compare SMA and Cloud strategies",
                  statuses=["incomplete", "future"]),
     "follow": dict(nav="Follow-ups", tag="Client (optional)", ph="Follow-up, e.g. Send insurance document",
-                   statuses=["new", "talk", "progress", "waiting"]),
+                   statuses=["new", "progress", "waiting"]),
     "exec": dict(nav="Execution", tag="Client", ph="Plan, e.g. Buy silver 5k weekly",
                  statuses=["open", "pending", "placed"]),
     "mf": dict(nav="Mutual funds", tag="Client", ph="Status or action, e.g. SIP missed, informed",
@@ -85,7 +85,7 @@ DB_URL = _db_url()
 PG_SCHEMA = """
 CREATE TABLE IF NOT EXISTS items(
     id SERIAL PRIMARY KEY, tab TEXT, grp TEXT, title TEXT, kind TEXT, status TEXT, added TEXT,
-    due TEXT, done_at TEXT, created_at TEXT, owner TEXT, seen_notes INTEGER DEFAULT 0, reason TEXT);
+    due TEXT, done_at TEXT, created_at TEXT, owner TEXT, seen_notes INTEGER DEFAULT 0, reason TEXT, step TEXT, step_at TEXT);
 CREATE TABLE IF NOT EXISTS notes(id SERIAL PRIMARY KEY, item_id INTEGER, ts TEXT, text TEXT);
 CREATE TABLE IF NOT EXISTS daily(id SERIAL PRIMARY KEY, title TEXT, owner TEXT);
 CREATE TABLE IF NOT EXISTS daily_log(day TEXT, daily_id INTEGER, PRIMARY KEY(day, daily_id));
@@ -105,6 +105,8 @@ class PGConn:
         cur = self.c.cursor()
         cur.execute(PG_SCHEMA)
         cur.execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS reason TEXT")
+        cur.execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS step TEXT")
+        cur.execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS step_at TEXT")
         cur.close()
 
     def _connect(self):
@@ -188,8 +190,9 @@ def conn():
     for t in ("items", "daily", "log"):
         if "owner" not in [r[1] for r in c.execute(f"PRAGMA table_info({t})")]:
             c.execute(f"ALTER TABLE {t} ADD COLUMN owner TEXT")
-    if "reason" not in [r[1] for r in c.execute("PRAGMA table_info(items)")]:
-        c.execute("ALTER TABLE items ADD COLUMN reason TEXT")
+    for col in ("reason", "step", "step_at"):
+        if col not in [r[1] for r in c.execute("PRAGMA table_info(items)")]:
+            c.execute(f"ALTER TABLE items ADD COLUMN {col} TEXT")
     if "seen_notes" not in [r[1] for r in c.execute("PRAGMA table_info(items)")]:
         c.execute("ALTER TABLE items ADD COLUMN seen_notes INTEGER DEFAULT 0")
         c.execute("UPDATE items SET seen_notes=(SELECT COUNT(*) FROM notes WHERE notes.item_id=items.id)")
@@ -307,6 +310,25 @@ def on_done(i, key):
     else:
         x("UPDATE items SET done_at=NULL WHERE id=?", (i,))
         log(it["tab"], it["title"], "Reopened", "", i)
+
+
+def on_step_save(i):
+    """Toolbar Status popover: save the new status together with the step the employee has taken."""
+    ss = st.session_state
+    it = get(i)
+    new = ss.get(f"tbst_{i}", it["status"])
+    step = ss.get(f"tbstep_{i}", "").strip()
+    if new in ("progress", "waiting") and not step:
+        ss["step_err"] = i
+        return
+    ss.pop("step_err", None)
+    old_step = it["step"] or ""
+    step_at = now() if (step and step != old_step) else it["step_at"]
+    x("UPDATE items SET status=?, step=?, step_at=? WHERE id=?", (new, step or None, step_at if step else None, i))
+    if new != it["status"]:
+        log(it["tab"], it["title"], "Status changed", f"{LAB.get(it['status'], it['status'])} → {LAB[new]}", i)
+    if step and step != old_step:
+        log(it["tab"], it["title"], "Step updated", step, i)
 
 
 def on_complete(i):
@@ -451,8 +473,16 @@ def toolbar(tab, ncount):
                              use_container_width=True):
             if it:
                 sts = CFG[tab]["statuses"]
-                st.radio("What are they doing now?", sts, index=sts.index(it["status"]) if it["status"] in sts else 0,
-                         format_func=LAB.get, key=f"tbst_{sel}", on_change=on_status, args=(sel, f"tbst_{sel}"))
+                st.radio("Status", sts, index=sts.index(it["status"]) if it["status"] in sts else 0,
+                         format_func=LAB.get, key=f"tbst_{sel}")
+                kst = f"tbstep_{sel}"
+                if kst not in ss:
+                    ss[kst] = it["step"] or ""
+                st.text_input("Step taken: what are they doing now?", key=kst,
+                              placeholder="e.g. Called client, waiting for documents")
+                st.button("💾 Save", key=f"tbsave_{sel}", type="primary", on_click=on_step_save, args=(sel,))
+                if ss.get("step_err") == sel:
+                    st.error("In progress / Waiting-ku step type pannunga.")
         if is_admin():
             cols[4].button("➖ Delete", key="tb_del", disabled=it is None, help="Delete this task (admin only)",
                            on_click=lambda k=f"cf_{sel}": st.session_state.update({k: True}), use_container_width=True)
@@ -480,6 +510,8 @@ def render_item(it, tab, ncount=None):
             tag_txt = "Due "
         meta += (" · " if meta else "") + tag_txt + fmt_d(it["due"])
     c2.caption(meta)
+    if it["step"]:
+        c2.caption("📍 **Step:** " + it["step"] + (f" · {fmt_dt(it['step_at'])}" if it["step_at"] else ""))
     m_open = st.session_state.get(f"mopen_{i}", False)
     notes = q("SELECT * FROM notes WHERE item_id=? ORDER BY id", (i,)) if (m_open or ncount is None) else []
     total_notes = len(notes) if ncount is None else ncount.get(i, 0)
@@ -956,10 +988,10 @@ def activity_log():
 def export_excel():
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        cols = ["owner", "grp", "title", "reason", "kind", "status", "added", "due", "done_at"]
+        cols = ["owner", "grp", "title", "reason", "kind", "status", "step", "added", "due", "done_at"]
         for t, cfg in CFG.items():
             df = pd.DataFrame([dict(r) for r in q(f"SELECT {','.join(cols)} FROM items WHERE tab=? ORDER BY owner", (t,))], columns=cols)
-            df.columns = ["Employee", "Project/Client", "Task/Plan", "Reason", "Type", "Status", "Added", "Due", "Completed at"]
+            df.columns = ["Employee", "Project/Client", "Task/Plan", "Reason", "Type", "Status", "Latest step", "Added", "Due", "Completed at"]
             df.to_excel(w, sheet_name=cfg["nav"], index=False)
         lc = ["ts", "owner", "tab", "title", "action", "detail"]
         pd.DataFrame([dict(r) for r in q(f"SELECT {','.join(lc)} FROM log ORDER BY id DESC")], columns=lc).to_excel(
@@ -991,7 +1023,7 @@ def team_overview(employees):
     st.subheader("Open items")
     rows = q("SELECT * FROM items WHERE done_at IS NULL ORDER BY owner, (due IS NULL), due")
     open_df = [{"Employee": r["owner"], "Section": CFG[r["tab"]]["nav"], "Project / client": r["grp"], "Task": r["title"],
-                "Status": LAB.get(r["status"]), "Added": r["added"], "Due": r["due"],
+                "Status": LAB.get(r["status"]), "Latest step": r["step"], "Added": r["added"], "Due": r["due"],
                 "Open days": (today - date.fromisoformat(r["added"])).days if r["added"] else None}
                for r in rows if r["owner"] in pick]
     if open_df:
@@ -1026,6 +1058,7 @@ def add_emp():
 @st.cache_resource
 def _migrate_once():
     x("UPDATE items SET status='p2' WHERE tab='mf' AND status IN ('new','talk')")
+    x("UPDATE items SET status='progress' WHERE tab='follow' AND status='talk'")  # "In talks" was removed
     return True
 
 
