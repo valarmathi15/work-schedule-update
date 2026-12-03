@@ -547,10 +547,10 @@ def render_item(it, tab, ncount=None):
             m2 = re.match(r"^(.*) · (₹[\d,]+)$", ttl)
             fund, amt = (m2.group(1), m2.group(2)) if m2 else (ttl, "")
             cells = cell("Client", cname) + cell("ID", cid) + cell("Fund", fund) + cell("Amount", amt) + reason_cell
-            cols_css = "minmax(0,1.1fr) minmax(0,1.1fr) minmax(0,1.7fr) minmax(0,.8fr) minmax(0,1.4fr)"
+            cols_css = "110px 90px 170px 80px 150px"
         else:
             cells = cell("Client", grp_clean) + cell("Task", ttl) + reason_cell
-            cols_css = "minmax(0,1.1fr) minmax(0,2fr) minmax(0,1.5fr)"
+            cols_css = "100px 170px 150px"
         pc = {"p1": "#dc2626", "p2": "#c2410c", "p3": "#16a34a"}.get(it["status"], "#6b7280")
         sg = it["stage"] if it["stage"] in MF_STAGES else "new"
         sc = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626"}[sg]
@@ -562,8 +562,8 @@ def render_item(it, tab, ncount=None):
         # Status = what they are doing now (stage + the step taken), always one line
         step_txt = it["step"] or ""
         tip = (step_txt + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] and step_txt else "")) or LAB[sg]
-        status_cell = (f"<div style='min-width:0;grid-column:1/-1'><div style='{LBL}'>Status</div>"
-                       f"<div style='{ONE}' title='{html.escape(tip)}'><span style='color:{sc};font-weight:800'>● {html.escape(LAB[sg])}</span>"
+        status_cell = (f"<div style='min-width:0'><div style='{LBL}'>Status</div>"
+                       f"<div style='{ONE};overflow:visible;text-overflow:clip' title='{html.escape(tip)}'><span style='color:{sc};font-weight:800'>● {html.escape(LAB[sg])}</span>"
                        + (f"<span style='font-weight:500'> · {html.escape(step_txt)}</span>" if step_txt else "") + "</div></div>")
         # Due = ALWAYS shown: Completed / Overdue / Due today / Due <date> / No due date
         today_d = date.today()
@@ -584,10 +584,12 @@ def render_item(it, tab, ncount=None):
                 d_txt, d_col = f"🟢 Due {dd.strftime('%d %b')}", "#16a34a"
         cells += (f"<div style='min-width:0'><div style='{LBL}'>Due</div>"
                   f"<div style='{ONE};color:{d_col}' title='{html.escape(d_tip)}'>{html.escape(d_txt)}</div></div>")
-        cells += status_cell  # full-width 2nd line: Status text always fully visible, in one line
-        cols_css += " minmax(88px,.7fr) minmax(170px,1.1fr)"
-        c2.markdown(f"<div style='display:grid;grid-template-columns:{cols_css};gap:.2rem .8rem;{deco}'>{cells}</div>",
-                    unsafe_allow_html=True)
+        cells += status_cell  # LAST column, width = its own text: never cut, always on the same row
+        cols_css += " 88px 150px max-content"
+        # row scrolls sideways on a narrow screen instead of cutting the Status text
+        c2.markdown(f"<div style='overflow-x:auto;padding-bottom:2px'><div style='display:grid;"
+                    f"grid-template-columns:{cols_css};gap:.2rem .8rem;width:max-content;min-width:100%;{deco}'>"
+                    f"{cells}</div></div>", unsafe_allow_html=True)
         grid_meta = not done
     else:
         c2.markdown(f"~~{label}~~" if done else label)
