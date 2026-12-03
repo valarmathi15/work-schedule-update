@@ -883,6 +883,7 @@ def tab_view(tab, search):
     nc = {r["item_id"]: r["n"] for r in q("SELECT item_id, COUNT(*) n FROM notes GROUP BY item_id")}
     toolbar(tab, nc)
     st.subheader(cfg["nav"])
+    show_hist_only = False
     present = sorted({r["status"] for r in rows}, key=lambda z: cfg["statuses"].index(z) if z in cfg["statuses"] else 99)
     if tab == "mf":
         today_s = date.today().isoformat()
@@ -898,22 +899,17 @@ def tab_view(tab, search):
             "overdue": lambda r: bool(r["due"]) and r["due"] < today_s,
         }
         names_f = {"all": "All", "p1": "Priority 1", "p2": "Priority 2", "p3": "Priority 3",
-                   "progress": "In progress (due today)", "overdue": "Overdue"}
+                   "progress": "In progress (due today)", "overdue": "Overdue",
+                   "history": "Completed history"}
+        fopts = list(tests) + ["history"]
         saved = st.session_state.get("flt_mf_v", "all")
-        pick = st.radio("Filter", list(tests), index=list(tests).index(saved) if saved in tests else 0,
-                        format_func=lambda z: f"{names_f[z]} ({sum(1 for r in rows if tests[z](r))})",
+        pick = st.radio("Filter", fopts, index=fopts.index(saved) if saved in fopts else 0,
+                        format_func=lambda z: f"{names_f[z]} ({len(hist) if z == 'history' else sum(1 for r in rows if tests[z](r))})",
                         horizontal=True, key="flt_mf2", label_visibility="collapsed")
         st.session_state["flt_mf_v"] = pick
-        rows = [r for r in rows if tests[pick](r)]
-        stg_of = lambda r: r["stage"] if r["stage"] in MF_STAGES else "new"
-        sopts = ["all"] + MF_STAGES
-        ssaved = st.session_state.get("flt_mfs_v", "all")
-        spick = st.radio("Status: what are they doing now?", sopts, index=sopts.index(ssaved) if ssaved in sopts else 0,
-                         format_func=lambda z: f"All ({len(rows)})" if z == "all"
-                         else f"{LAB[z]} ({sum(1 for r in rows if stg_of(r) == z)})",
-                         horizontal=True, key="flt_mfs_w")
-        st.session_state["flt_mfs_v"] = spick
-        rows = [r for r in rows if spick == "all" or stg_of(r) == spick]
+        show_hist_only = pick == "history"
+        if not show_hist_only:
+            rows = [r for r in rows if tests[pick](r)]
     else:  # status "tabs": every status is always listed, with how many works are in it
         opts = ["all"] + cfg["statuses"]
         saved = st.session_state.get(f"flt_{tab}_v", "all")
@@ -940,9 +936,11 @@ def tab_view(tab, search):
         else:
             st.caption("Nothing completed yet. Tick an item and it moves here with the added date, completed date and days taken.")
 
-    if tab == "mf":  # Mutual funds: completed history on top, open items below
-        show_history()
-        show_open()
+    if tab == "mf":  # Mutual funds: "Completed history" is one of the filter tabs
+        if show_hist_only:
+            show_history()
+        else:
+            show_open()
     else:
         show_open()
         show_history()
