@@ -1050,16 +1050,106 @@ def activity_log():
 
 
 def export_excel():
+    """Neat Excel for the boss: one clean column per thing (client, task, reason category, reason, priority, stage ...)."""
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    def d_(v):
+        return date.fromisoformat(v[:10]).strftime("%d %b %Y") if v else ""
+
+    def dt_(v):
+        return datetime.fromisoformat(v).strftime("%d %b %Y, %I:%M %p") if v else ""
+
+    PRI_FILL = {"Priority 1": "FECACA", "Priority 2": "FDE68A", "Priority 3": "BBF7D0"}
+    STG_FILL = {"New": "DBEAFE", "In progress": "E9D5FF", "Waiting for client": "FECACA"}
+    thin = Side(style="thin", color="D1D5DB")
+    today_s = date.today().isoformat()
+
+    def style_sheet(ws, widths, fills=None):
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
+        for c in ws[1]:
+            c.font = Font(bold=True, color="FFFFFF")
+            c.fill = PatternFill("solid", fgColor="1F3A5F")
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        ws.row_dimensions[1].height = 24
+        for i, w in enumerate(widths, 1):
+            ws.column_dimensions[get_column_letter(i)].width = w
+        heads = [c.value for c in ws[1]]
+        for row in ws.iter_rows(min_row=2):
+            for c in row:
+                c.alignment = Alignment(vertical="top", wrap_text=True)
+                c.border = Border(top=thin, bottom=thin, left=thin, right=thin)
+                f = (fills or {}).get(heads[c.column - 1], {}).get(c.value)
+                if f:
+                    c.fill = PatternFill("solid", fgColor=f)
+            if "Completed on" in heads and row[heads.index("Completed on")].value:
+                for c in row:
+                    c.font = Font(color="6B7280", italic=True)
+
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        cols = ["owner", "grp", "title", "reason", "kind", "status", "stage", "step", "added", "due", "done_at"]
         for t, cfg in CFG.items():
-            df = pd.DataFrame([dict(r) for r in q(f"SELECT {','.join(cols)} FROM items WHERE tab=? ORDER BY owner", (t,))], columns=cols)
-            df.columns = ["Employee", "Project/Client", "Task/Plan", "Reason", "Type", "Status", "Mutual funds status", "Latest step", "Added", "Due", "Completed at"]
+            items = [dict(r) for r in q("SELECT * FROM items WHERE tab=?", (t,))]
+            items.sort(key=lambda r: (r["done_at"] is not None, r["owner"] or "", r["due"] is None, r["due"] or "",
+                                      cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99))
+            notes_by = {}
+            for nr in q("SELECT item_id, ts, text FROM notes ORDER BY id"):
+                notes_by.setdefault(nr["item_id"], []).append(nr)
+            data = []
+            for n, r in enumerate(items, 1):
+                task, rsn = split_reason(r)
+                grp = re.sub(r"\s+", " ", r["grp"] or "").strip()
+                done = r["done_at"] is not None
+                row = {"No.": n, "Employee": r["owner"], "Work": (grp + " · " if grp else "") + task}  # same text as on screen
+                if t in DUAL:
+                    row["Priority"] = LAB.get(r["status"], "")
+                    row["Stage"] = LAB[r["stage"] if r["stage"] in MF_STAGES else "new"]
+                else:
+                    row["Status"] = LAB.get(r["status"], "")
+                if r["added"]:
+                    end = datetime.fromisoformat(r["done_at"]).date() if done else date.today()
+                    days = (end - date.fromisoformat(r["added"])).days
+                    nd = f"{days} day" + ("s" if days != 1 else "")
+                    row["Days"] = ("Took " + nd) if done else (("Open for " + nd) if days else "Added today")
+                if r["due"]:
+                    tag = "Overdue, due " if (not done and r["due"] < today_s) else ("Due today · " if (not done and r["due"] == today_s) else "Due ")
+                    row["Due"] = tag + d_(r["due"])
+                else:
+                    row["Due"] = ""
+                row["Reason"] = (rsn or "").replace(" → ", " → ")
+                row["Latest step"] = (r["step"] + (f"  ({dt_(r['step_at'])})" if r["step_at"] else "")) if r["step"] else ""
+                row["Notes"] = "\n".join(f"{k}. {dt_(x_['ts'])} – {x_['text']}" for k, x_ in enumerate(notes_by.get(r["id"], []), 1))
+                row["Added"] = d_(r["added"])
+                row["Completed on"] = dt_(r["done_at"])
+                data.append(row)
+            df = pd.DataFrame(data)
+            if df.empty:
+                df = pd.DataFrame(columns=["No.", "Employee", "Work", "Status", "Due", "Reason", "Latest step", "Notes", "Added"])
             df.to_excel(w, sheet_name=cfg["nav"], index=False)
+            heads = list(df.columns)
+            wd = {"No.": 5, "Employee": 12, "Work": 52, "Priority": 12, "Stage": 18, "Status": 18, "Days": 16,
+                  "Due": 24, "Reason": 44, "Latest step": 44, "Notes": 48, "Added": 13, "Completed on": 20}
+            ws_ = w.sheets[cfg["nav"]]
+            style_sheet(ws_, [wd.get(h, 12) for h in heads], {"Priority": PRI_FILL, "Stage": STG_FILL})
+            for row in ws_.iter_rows(min_row=2):
+                wc = row[heads.index("Work")]
+                wc.font = Font(bold=True, italic=wc.font.italic, color=wc.font.color)
+                dc = row[heads.index("Due")]
+                if str(dc.value).startswith("Overdue"):
+                    dc.fill = PatternFill("solid", fgColor="FECACA")
+                elif str(dc.value).startswith("Due today"):
+                    dc.fill = PatternFill("solid", fgColor="FEF08A")
         lc = ["ts", "owner", "tab", "title", "action", "detail"]
-        pd.DataFrame([dict(r) for r in q(f"SELECT {','.join(lc)} FROM log ORDER BY id DESC")], columns=lc).to_excel(
+        log_rows = []
+        for r in q(f"SELECT {','.join(lc)} FROM log ORDER BY id DESC"):
+            r = dict(r)
+            task, rsn = split_reason({"title": r["title"] or "", "reason": None})
+            log_rows.append({"When": dt_(r["ts"]), "Employee": r["owner"], "Section": CFG.get(r["tab"], {}).get("nav", r["tab"]),
+                             "Task": task, "Reason": rsn or "", "Action": r["action"], "Detail": r["detail"] or ""})
+        pd.DataFrame(log_rows, columns=["When", "Employee", "Section", "Task", "Reason", "Action", "Detail"]).to_excel(
             w, sheet_name="Activity log", index=False)
+        style_sheet(w.sheets["Activity log"], [20, 12, 14, 44, 34, 20, 44])
     return buf.getvalue()
 
 
