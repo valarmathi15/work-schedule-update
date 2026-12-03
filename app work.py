@@ -628,7 +628,7 @@ DUAL_WIDTHS = [0.02, 0.825, 0.02, 0.135]   # checkbox | the one-line row | count
 
 def dual_layout(widths_em):
     """Grid columns + font size shared by the header row and every work row, so they line up exactly."""
-    tracks = [f"{w:.1f}em" for w in widths_em[:-1]] + ["minmax(0,1fr)"]
+    tracks = [f"minmax(0,{w:.1f}fr)" for w in widths_em]
     gaps = (len(widths_em) - 1) * 8
     fs = f"font-size:.8rem;font-size:clamp(.74rem,calc((100cqw - {gaps}px) / {sum(widths_em) * 1.06:.1f}),.88rem)"
     return " ".join(tracks), fs
@@ -720,14 +720,14 @@ def render_item(it, tab, ncount=None):
         if not widths_ch or len(widths_ch) != len(cells):
             widths_ch = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 22 if c["key"] == "update" else 4))) for c in cells]
         CELL = "font-weight:600;line-height:1.35;white-space:nowrap"
-        CELL_WRAP = "font-weight:600;line-height:1.35;white-space:normal"
+        CELL_WRAP = "font-weight:600;line-height:1.35;white-space:normal;overflow-wrap:break-word"
         deco = "text-decoration:line-through;opacity:.6;" if done else ""
         out = ""
         for c in cells:
             inner = html.escape(c["text"]) if c["text"] else "—"
             if c["key"] == "status":
                 inner = f"<span style='color:{c['color']};font-weight:800'>● {html.escape(c['stage'])}</span>"
-                style = CELL_WRAP + ";overflow-wrap:anywhere"
+                style = CELL_WRAP
             elif c["key"] == "update":
                 inner = ""
                 if c["text"]:
@@ -737,7 +737,9 @@ def render_item(it, tab, ncount=None):
                              f"font-size:.8em;font-weight:700;white-space:nowrap'>{html.escape(c['tag'])}</span>")
                 else:
                     inner = "—"
-                style = CELL_WRAP + ";overflow-wrap:anywhere"
+                style = CELL_WRAP
+            elif c["key"] in ("client", "task", "fund", "reason"):
+                style = CELL_WRAP + (f";color:{c['color']}" if c.get("color") else "")
             else:
                 style = CELL + (f";color:{c['color']}" if c.get("color") else "")
             out += (f"<div style='min-width:0'><div style='{style}' title='{html.escape(c['tip'] or c['text'])}'>{inner}</div></div>")
