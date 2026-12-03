@@ -833,7 +833,7 @@ def reason_filter(tab, rows, hist, c1, c2, extra=None):
     cfg_cats = list(MF_REASONS if tab == "mf" else FU_REASONS)
     found = {parts(r)[0] for r in rows + hist if parts(r)[0]}
     extra = extra or {}
-    cats = ["All"] + list(extra) + cfg_cats + sorted(found - set(cfg_cats))
+    cats = ["All"] + [k for k in extra if k != "All"] + cfg_cats + sorted(found - set(cfg_cats))
     ck, rk = f"rc_{tab}", f"rr_{tab}"
     if ss.get(ck) not in cats:
         ss[ck] = "All"
