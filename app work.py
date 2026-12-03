@@ -522,7 +522,8 @@ def render_item(it, tab, ncount=None):
     i = it["id"]
     done = bool(it["done_at"])
     late = (not done) and it["due"] and date.fromisoformat(it["due"]) < date.today()
-    cs, c2, c4, c3 = st.columns([0.05, 0.57, 0.08, 0.20], vertical_alignment="center")
+    widths = [0.04, 0.78, 0.03, 0.15] if tab == "mf" else [0.05, 0.57, 0.08, 0.20]  # Mutual funds: wide, one-line row
+    cs, c2, c4, c3 = st.columns(widths, vertical_alignment="center")
     ttl, rsn = split_reason(it)
     label = (f"**{it['grp']}** · " if it["grp"] else "") + ttl
     if it["kind"] and it["kind"] != "Project":
@@ -533,25 +534,25 @@ def render_item(it, tab, ncount=None):
         cid, cname = (m.group(1), m.group(2).strip()) if m else ("", re.sub(r"\s+", " ", it["grp"]).strip())
         m2 = re.match(r"^(.*) · (₹[\d,]+)$", ttl)
         fund, amt = (m2.group(1), m2.group(2)) if m2 else (ttl, "")
-        cell = lambda k, v: (f"<div><div style='font-size:.68rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em'>{k}</div>"
-                             f"<div style='font-weight:600'>{html.escape(v) if v else '—'}</div></div>")
+        LBL = "font-size:.64rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em"
+        VAL = "font-weight:600;font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
+        cell = lambda k, v, tip="": (f"<div style='min-width:0'><div style='{LBL}'>{k}</div>"
+                                     f"<div style='{VAL}' title='{html.escape(tip or v)}'>{html.escape(v) if v else '—'}</div></div>")
         deco = "text-decoration:line-through;opacity:.6;" if done else ""
-        cells = cell("Client", cname) + cell("ID", cid) + cell("Fund", fund) + cell("Amount", amt)
         r_cat, _, r_why = (rsn or "").partition(" → ")
-        cells += (f"<div><div style='font-size:.68rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em'>Reason</div>"
-                  f"<div style='font-weight:600'>{html.escape(r_why) if r_why else '—'}</div>"
-                  + (f"<div style='font-size:.72rem;opacity:.6'>{html.escape(r_cat)}</div>" if r_why else "") + "</div>")
+        cells = (cell("Client", cname) + cell("ID", cid) + cell("Fund", fund) + cell("Amount", amt)
+                 + cell("Reason", r_why, f"{r_cat} → {r_why}" if r_why else ""))
         if not done:  # status goes into the same row, so no extra line under the work
             pc = {"p1": "#dc2626", "p2": "#c2410c", "p3": "#16a34a"}.get(it["status"], "#6b7280")
             sg = it["stage"] if it["stage"] in MF_STAGES else "new"
             sc = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626"}[sg]
-            cells += (f"<div><div style='font-size:.68rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em'>Status</div>"
-                      f"<div style='font-weight:700'><span style='color:{pc}'>{html.escape(LAB.get(it['status'], ''))}</span>"
+            cells += (f"<div style='min-width:0'><div style='{LBL}'>Status</div>"
+                      f"<div style='{VAL};font-weight:700'><span style='color:{pc}'>{html.escape(LAB.get(it['status'], ''))}</span>"
                       f" · <span style='color:{sc}'>{html.escape(LAB[sg])}</span></div></div>")
             if it["due"]:
-                dtag = "🔴 Overdue · " if late else ("🟡 Due today · " if it["due"] == date.today().isoformat() else "")
-                cells += cell("Due", dtag + fmt_d(it["due"]))
-        c2.markdown("<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:.3rem 1rem;" + deco + "'>"
+                dtag = "🔴 " if late else ("🟡 " if it["due"] == date.today().isoformat() else "")
+                cells += cell("Due", dtag + date.fromisoformat(it["due"]).strftime("%d %b"), fmt_d(it["due"]))
+        c2.markdown("<div style='display:grid;grid-template-columns:1.1fr 1.1fr 2fr .8fr 1.4fr 1.3fr .9fr;gap:.2rem .8rem;" + deco + "'>"
                     + cells + "</div>", unsafe_allow_html=True)
         grid_meta = not done
     else:
