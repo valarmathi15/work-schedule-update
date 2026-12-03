@@ -405,6 +405,35 @@ def on_remove(i):
     log(it["tab"], it["title"], "Removed", "", i)
 
 
+def _picked(tab=None):
+    ss = st.session_state
+    return [int(k[5:]) for k, v in list(ss.items()) if k.startswith("dsel_") and v and k[5:].isdigit()]
+
+
+def _clear_picked():
+    ss = st.session_state
+    for k in [k for k in ss.keys() if k.startswith("dsel_")]:
+        del ss[k]
+
+
+def on_del_mode(tab):
+    ss = st.session_state
+    ss[f"delmode_{tab}"] = not ss.get(f"delmode_{tab}", False)
+    ss.pop(f"delconf_{tab}", None)
+    ss["sel_item"] = None
+    _clear_picked()
+
+
+def on_bulk_delete(tab):
+    if not is_admin():          # delete is admin only
+        return
+    for i in _picked(tab):
+        on_remove(i)
+    _clear_picked()
+    st.session_state.pop(f"delconf_{tab}", None)
+    st.session_state[f"delmode_{tab}"] = False
+
+
 def on_daily_add(key):
     t = st.session_state[key].strip()
     if t:
@@ -803,14 +832,17 @@ def render_item(it, tab, ncount=None):
                   use_container_width=True,
                   help="Click when this work is finished. It moves to Completed history" if tab in DUAL else "Mark this work as completed")
     # one select box per task; the common buttons at the top act on the selected task
-    st.session_state[f"sel_{i}"] = (st.session_state.get("sel_item") == i)
-    cs.checkbox("Select", key=f"sel_{i}", label_visibility="collapsed",
-                help="Select this task, then use the buttons at the top", on_change=on_select, args=(i,))
+    if is_admin() and tab in DUAL and st.session_state.get(f"delmode_{tab}"):
+        cs.checkbox("Delete", key=f"dsel_{i}", label_visibility="collapsed", help="Tick to delete this task")
+    else:
+        st.session_state[f"sel_{i}"] = (st.session_state.get("sel_item") == i)
+        cs.checkbox("Select", key=f"sel_{i}", label_visibility="collapsed",
+                    help="Select this task, then use the buttons at the top", on_change=on_select, args=(i,))
     if unread:
         c4.markdown(f"💬 :green[**{unread}**]")
     elif total_notes:
         c4.caption(f"💬 {total_notes}")
-    if st.session_state.get("sel_item") == i and not done and ncount is not None:
+    if st.session_state.get("sel_item") == i and not done and ncount is not None and not st.session_state.get(f"delmode_{tab}"):
         toolbar(tab, ncount, it)
     okey = f"open_{i}"
     is_open = st.session_state.get(okey, False)
@@ -1120,7 +1152,7 @@ def reason_filter(tab, rows, hist, c1, c2, extra=None):
     return [r for r in rows if ok(r)], [r for r in hist if ok(r)]
 
 
-def tab_view(tab, search, top_slot=None):
+def tab_view(tab, search, top_slot=None, del_slot=None):
     cfg = CFG[tab]
     has_reasons = tab in ("mf", "follow")
     if has_reasons:  # Add item button with the reason filter right beside it
@@ -1146,6 +1178,25 @@ def tab_view(tab, search, top_slot=None):
         due = c[3].date_input("Due date (optional)", value=None)
         if st.form_submit_button("Add", type="primary") and title.strip():
             add_item(tab, grp.strip(), title.strip(), kind, status, added, due)
+
+    if del_slot is not None and is_admin():     # admin only: ➖ next to Add item
+        on_ = st.session_state.get(f"delmode_{tab}", False)
+        del_slot.button("✖" if on_ else "➖", key=f"deltog_{tab}", on_click=on_del_mode, args=(tab,),
+                        help="Delete mode: tick many tasks, then delete them with one click (admin only)",
+                        use_container_width=True)
+    if tab in DUAL and is_admin() and st.session_state.get(f"delmode_{tab}"):
+        n = len(_picked(tab))
+        with st.container(border=True):
+            d1, d2, d3 = st.columns([0.55, 0.25, 0.20], vertical_alignment="center")
+            d1.markdown("🗑 **Delete mode:** tick the ☐ box of every task you want to delete")
+            d2.button(f"🗑 Delete selected ({n})", key=f"delgo_{tab}", type="primary", disabled=n == 0,
+                      use_container_width=True, on_click=lambda t=tab: st.session_state.update({f"delconf_{t}": True}))
+            d3.button("Cancel", key=f"delcancel_{tab}", on_click=on_del_mode, args=(tab,), use_container_width=True)
+            if st.session_state.get(f"delconf_{tab}") and n:
+                w1, w2, w3 = st.columns([0.6, 0.2, 0.2], vertical_alignment="center")
+                w1.warning(f"{n} task-a delete pannanuma? Idha thirumba edukka mudiyaadhu.")
+                w2.button("Yes, delete", key=f"delyes_{tab}", type="primary", on_click=on_bulk_delete, args=(tab,))
+                w3.button("No", key=f"delno_{tab}", on_click=lambda t=tab: st.session_state.pop(f"delconf_{t}", None))
 
     rows = q("SELECT * FROM items WHERE tab=? AND owner=? AND done_at IS NULL ORDER BY (due IS NULL), due, id DESC", (tab, emp()))
     hist = q("SELECT * FROM items WHERE tab=? AND owner=? AND done_at IS NOT NULL ORDER BY done_at DESC", (tab, emp()))
@@ -1517,11 +1568,14 @@ else:
     sections = ["Overview"] + [c["nav"] for c in CFG.values()] + ["Activity log"]
     cur_tab = next((t for t, c in CFG.items() if c["nav"] == st.session_state.get("section")), None)
     if cur_tab in DUAL:
-        nav_c, slot = st.columns([0.82, 0.18], vertical_alignment="center")
+        if is_admin():
+            nav_c, slot, dslot = st.columns([0.72, 0.17, 0.11], vertical_alignment="center")
+        else:
+            (nav_c, slot), dslot = st.columns([0.82, 0.18], vertical_alignment="center"), None
         with nav_c:
             sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
     else:
-        slot = None
+        slot = dslot = None
         sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
     if sel == "Overview":
         overview()
@@ -1529,4 +1583,4 @@ else:
         activity_log()
     else:
         _t = next(t for t, c in CFG.items() if c["nav"] == sel)
-        tab_view(_t, search, slot if _t in DUAL else None)
+        tab_view(_t, search, slot if _t in DUAL else None, dslot if _t in DUAL else None)
