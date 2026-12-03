@@ -26,7 +26,7 @@ CFG = {
     "work": dict(nav="Work plan", tag="Project or skill name", ph="Task, e.g. Compare SMA and Cloud strategies",
                  statuses=["incomplete", "future"]),
     "follow": dict(nav="Follow-ups", tag="Client (optional)", ph="Follow-up, e.g. Send insurance document",
-                   statuses=["new", "talk"]),
+                   statuses=["new", "talk", "progress", "waiting"]),
     "exec": dict(nav="Execution", tag="Client", ph="Plan, e.g. Buy silver 5k weekly",
                  statuses=["open", "pending", "placed"]),
     "mf": dict(nav="Mutual funds", tag="Client", ph="Status or action, e.g. SIP missed, informed",
@@ -34,7 +34,11 @@ CFG = {
 }
 LAB = {"open": "Planned", "pending": "Pending", "placed": "Order placed", "future": "Future",
        "talk": "In talks", "new": "New", "incomplete": "Incomplete",
-       "p1": "Priority 1", "p2": "Priority 2", "p3": "Priority 3"}
+       "p1": "Priority 1", "p2": "Priority 2", "p3": "Priority 3",
+       "progress": "In progress", "waiting": "Waiting for client"}
+STATUS_COL = {"new": "blue", "talk": "orange", "progress": "violet", "waiting": "red", "p1": "red", "p2": "orange",
+              "p3": "blue", "open": "blue", "pending": "orange", "placed": "green", "incomplete": "orange",
+              "future": "gray"}
 
 # SIP failure reasons for the Mutual funds tab: category -> [(reason, explanation)]
 MF_OTHERS = "Others"
@@ -431,7 +435,8 @@ def toolbar(tab, ncount):
         r = q("SELECT * FROM items WHERE id=? AND tab=?", (sel, tab))
         it = r[0] if r else None
     with st.container(border=True):
-        cols = st.columns([0.46, 0.18, 0.18, 0.18] if is_admin() else [0.55, 0.22, 0.23], vertical_alignment="center")
+        cols = st.columns([0.30, 0.17, 0.17, 0.17, 0.19] if is_admin() else [0.40, 0.20, 0.20, 0.20],
+                          vertical_alignment="center")
         if it:
             cols[0].markdown("**Selected:** " + (f"{it['grp']} · " if it["grp"] else "") + it["title"])
             unread = max(ncount.get(sel, 0) - (it["seen_notes"] or 0), 0)
@@ -442,8 +447,14 @@ def toolbar(tab, ncount):
                        on_click=on_msg_toggle, args=(sel,), use_container_width=True)
         cols[2].button("➕ Details", key="tb_det", disabled=it is None, help="Dates and assignee",
                        on_click=toggle_key, args=(f"open_{sel}",), use_container_width=True)
+        with cols[3].popover("🔄 " + ("Priority" if tab == "mf" else "Status"), disabled=it is None,
+                             use_container_width=True):
+            if it:
+                sts = CFG[tab]["statuses"]
+                st.radio("What are they doing now?", sts, index=sts.index(it["status"]) if it["status"] in sts else 0,
+                         format_func=LAB.get, key=f"tbst_{sel}", on_change=on_status, args=(sel, f"tbst_{sel}"))
         if is_admin():
-            cols[3].button("➖ Delete", key="tb_del", disabled=it is None, help="Delete this task (admin only)",
+            cols[4].button("➖ Delete", key="tb_del", disabled=it is None, help="Delete this task (admin only)",
                            on_click=lambda k=f"cf_{sel}": st.session_state.update({k: True}), use_container_width=True)
 
 
@@ -459,7 +470,7 @@ def render_item(it, tab, ncount=None):
     c2.markdown(f"~~{label}~~" if done else label)
     meta = when_text(it)
     if not done and it["status"] in LAB:
-        meta = LAB[it["status"]] + (" · " + meta if meta else "")
+        meta = f":{STATUS_COL.get(it['status'], 'gray')}[**{LAB[it['status']]}**]" + (" · " + meta if meta else "")
     if it["due"] and not done:
         if late:
             tag_txt = "🔴 Overdue, due "
@@ -498,10 +509,6 @@ def render_item(it, tab, ncount=None):
         if rsn:
             cat_, _, rr_ = rsn.partition(" → ")
             st.markdown(f"🏷 **Reason:** {cat_ + ' → ' if rr_ else ''}{rr_ or cat_}")
-        if not done:
-            sts = CFG[tab]["statuses"]
-            st.selectbox("Status / priority", sts, index=sts.index(it["status"]) if it["status"] in sts else 0,
-                         format_func=LAB.get, key=f"st_{i}", on_change=on_status, args=(i, f"st_{i}"))
         d1, d2 = st.columns(2)
         d1.date_input("Added date", value=date.fromisoformat(it["added"]) if it["added"] else None,
                       key=f"ad_{i}", on_change=on_date, args=(i, "added", f"ad_{i}"))
@@ -848,9 +855,14 @@ def tab_view(tab, search):
                         horizontal=True, key="flt_mf2", label_visibility="collapsed")
         st.session_state["flt_mf_v"] = pick
         rows = [r for r in rows if tests[pick](r)]
-    elif len(present) > 1:
-        pick = st.radio("Filter", ["all"] + present, format_func=lambda z: "All" if z == "all" else LAB[z],
-                        horizontal=True, key=f"flt_{tab}", label_visibility="collapsed")
+    else:  # status "tabs": every status is always listed, with how many works are in it
+        opts = ["all"] + cfg["statuses"]
+        saved = st.session_state.get(f"flt_{tab}_v", "all")
+        cnt = {z: sum(1 for r in rows if r["status"] == z) for z in cfg["statuses"]}
+        pick = st.radio("Status: what are they doing now?", opts, index=opts.index(saved) if saved in opts else 0,
+                        format_func=lambda z: f"All ({len(rows)})" if z == "all" else f"{LAB[z]} ({cnt[z]})",
+                        horizontal=True, key=f"flt_{tab}_w")
+        st.session_state[f"flt_{tab}_v"] = pick
         rows = [r for r in rows if pick == "all" or r["status"] == pick]
     def show_open():
         if rows:
@@ -858,7 +870,7 @@ def tab_view(tab, search):
                 render_item(r, tab, nc)
                 st.divider()
         else:
-            st.info("Nothing open here yet. Add your first item above.")
+            st.info("Nothing open here for this filter. Add an item above, or change the filter.")
 
     def show_history():
         st.subheader("Completed history")
