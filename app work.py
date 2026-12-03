@@ -518,11 +518,26 @@ def toolbar(tab, ncount, item=None):
                            on_click=lambda k=f"cf_{sel}": st.session_state.update({k: True}), use_container_width=True)
 
 
+def split_client_id(grp):
+    """MF client text -> (client name, ID). Works for 'Akshay Raja ck (AAAC644046)' and the old 'T63333391 (T.naveen)'."""
+    grp = re.sub(r"\s+", " ", grp or "").strip()
+    m = re.match(r"^(.*?)\s*\(([^()]*)\)\s*$", grp)
+    if not m:
+        return grp, ""
+    a, b = m.group(1).strip(), m.group(2).strip()
+    is_id = lambda t: bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9\-/]*", t)) and any(c.isdigit() for c in t)
+    if is_id(b):
+        return a, b          # Name (ID)
+    if is_id(a):
+        return b, a          # ID (Name)  - older entries
+    return grp, ""
+
+
 def render_item(it, tab, ncount=None):
     i = it["id"]
     done = bool(it["done_at"])
     late = (not done) and it["due"] and date.fromisoformat(it["due"]) < date.today()
-    widths = [0.04, 0.80, 0.03, 0.13] if tab in DUAL else [0.05, 0.57, 0.08, 0.20]  # Mutual funds: wide, one-line row
+    widths = [0.03, 0.78, 0.03, 0.16] if tab in DUAL else [0.05, 0.57, 0.08, 0.20]  # Mutual funds: wide, one-line row
     cs, c2, c4, c3 = st.columns(widths, vertical_alignment="center")
     ttl, rsn = split_reason(it)
     label = (f"**{it['grp']}** · " if it["grp"] else "") + ttl
@@ -542,19 +557,19 @@ def render_item(it, tab, ncount=None):
         grp_clean = re.sub(r"\s+", " ", it["grp"] or "").strip()
         # every column is minmax(0, ...) so long text can never push the other columns around
         if tab == "mf":
-            m = re.match(r"^(\S+) ?\((.*?)\)$", grp_clean)
-            cid, cname = (m.group(1), m.group(2).strip()) if m else ("", grp_clean)
+            cname, cid = split_client_id(grp_clean)
             m2 = re.match(r"^(.*) · (₹[\d,]+)$", ttl)
             fund, amt = (m2.group(1), m2.group(2)) if m2 else (ttl, "")
             cells = cell("Client", cname) + cell("ID", cid) + cell("Fund", fund) + cell("Amount", amt) + reason_cell
-            cols_css = "110px 90px 170px 80px 150px"
+            cols_css = "minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr) minmax(0,.7fr) minmax(0,1fr)"
         else:
             cells = cell("Client", grp_clean) + cell("Task", ttl) + reason_cell
-            cols_css = "100px 170px 150px"
+            cols_css = "minmax(0,1fr) minmax(0,1.6fr) minmax(0,1.2fr)"
         pc = {"p1": "#dc2626", "p2": "#c2410c", "p3": "#16a34a"}.get(it["status"], "#6b7280")
         sg = it["stage"] if it["stage"] in MF_STAGES else "new"
         sc = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626"}[sg]
         # Status / Due must stay on ONE line (no 2-line clamp) - full text shows on hover
+        WRAP = "font-weight:600;font-size:.88rem;line-height:1.25;white-space:normal;word-break:break-word"
         ONE = ("font-weight:600;font-size:.88rem;line-height:1.25;white-space:nowrap;"
                "overflow:hidden;text-overflow:ellipsis")
         cells += (f"<div style='min-width:0'><div style='{LBL}'>Priority</div>"
@@ -563,7 +578,7 @@ def render_item(it, tab, ncount=None):
         step_txt = it["step"] or ""
         tip = (step_txt + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] and step_txt else "")) or LAB[sg]
         status_cell = (f"<div style='min-width:0'><div style='{LBL}'>Status</div>"
-                       f"<div style='{ONE};overflow:visible;text-overflow:clip' title='{html.escape(tip)}'><span style='color:{sc};font-weight:800'>● {html.escape(LAB[sg])}</span>"
+                       f"<div style='{WRAP}' title='{html.escape(tip)}'><span style='color:{sc};font-weight:800'>● {html.escape(LAB[sg])}</span>"
                        + (f"<span style='font-weight:500'> · {html.escape(step_txt)}</span>" if step_txt else "") + "</div></div>")
         # Due = ALWAYS shown: Completed / Overdue / Due today / Due <date> / No due date
         today_d = date.today()
@@ -583,13 +598,11 @@ def render_item(it, tab, ncount=None):
             else:
                 d_txt, d_col = f"🟢 Due {dd.strftime('%d %b')}", "#16a34a"
         cells += (f"<div style='min-width:0'><div style='{LBL}'>Due</div>"
-                  f"<div style='{ONE};color:{d_col}' title='{html.escape(d_tip)}'>{html.escape(d_txt)}</div></div>")
-        cells += status_cell  # LAST column, width = its own text: never cut, always on the same row
-        cols_css += " 88px 150px max-content"
-        # row scrolls sideways on a narrow screen instead of cutting the Status text
-        c2.markdown(f"<div style='overflow-x:auto;padding-bottom:2px'><div style='display:grid;"
-                    f"grid-template-columns:{cols_css};gap:.2rem .8rem;width:max-content;min-width:100%;{deco}'>"
-                    f"{cells}</div></div>", unsafe_allow_html=True)
+                  f"<div style='{VAL};color:{d_col}' title='{html.escape(d_tip)}'>{html.escape(d_txt)}</div></div>")
+        cells += status_cell  # last column, same row; long text wraps instead of being cut
+        cols_css += " 72px 84px minmax(0,2.4fr)"
+        c2.markdown(f"<div style='display:grid;grid-template-columns:{cols_css};gap:.2rem .5rem;{deco}'>{cells}</div>",
+                    unsafe_allow_html=True)
         grid_meta = not done
     else:
         c2.markdown(f"~~{label}~~" if done else label)
