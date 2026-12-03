@@ -536,7 +536,7 @@ def split_client_id(grp):
 COLW = {}  # per tab: column widths (in characters) so every row lines up
 DUAL_CAP = {"client": 22, "id": 14, "fund": 28, "amount": 10, "task": 30, "reason": 30,
             "priority": 10, "due": 17, "status": 90}   # status: practically never cut
-DUAL_MIN = {"client": 8, "task": 12, "fund": 14, "reason": 12}   # only these may shrink (with ...), Status never does
+DUAL_MIN = {"client": 8, "task": 12, "fund": 14, "reason": 12}   # characters   # only these may shrink (with ...), Status never does
 
 
 def dual_cells(it, tab):
@@ -586,6 +586,11 @@ def dual_cells(it, tab):
     return cells
 
 
+def em_w(key, n):
+    """Width (in em) for n characters of bold text; Due carries an emoji so it gets a little more."""
+    return n * 0.47 + 0.8 + (1.2 if key == "due" else 0)
+
+
 def calc_colw(tab, items):
     """One width per column = the longest text in that column over all rows shown (so rows line up, nothing is cut)."""
     if not items:
@@ -595,7 +600,7 @@ def calc_colw(tab, items):
     for k in range(len(all_cells[0])):
         key = all_cells[0][k]["key"]
         longest = max(len(c[k]["text"]) for c in all_cells)
-        out.append(min(DUAL_CAP[key], max(longest, 4)) * 1.05 + 0.6)
+        out.append(em_w(key, min(DUAL_CAP[key], max(longest, 4))))
     return out
 
 
@@ -603,7 +608,7 @@ def render_item(it, tab, ncount=None):
     i = it["id"]
     done = bool(it["done_at"])
     late = (not done) and it["due"] and date.fromisoformat(it["due"]) < date.today()
-    widths = [0.03, 0.79, 0.03, 0.155] if tab in DUAL else [0.05, 0.57, 0.08, 0.20]  # Mutual funds: wide, one-line row
+    widths = [0.02, 0.855, 0.02, 0.105] if tab in DUAL else [0.05, 0.57, 0.08, 0.20]  # Mutual funds: wide, one-line row
     cs, c2, c4, c3 = st.columns(widths, vertical_alignment="center")
     ttl, rsn = split_reason(it)
     label = (f"**{it['grp']}** · " if it["grp"] else "") + ttl
@@ -614,7 +619,7 @@ def render_item(it, tab, ncount=None):
         # Mutual funds / Follow-ups: ONE line per work, nothing wrapped, nothing hidden
         cells, widths_ch = dual_cells(it, tab), COLW.get(tab)
         if not widths_ch or len(widths_ch) != len(cells):
-            widths_ch = [min(DUAL_CAP[c["key"]], max(len(c["text"]), 4)) * 1.05 + 0.6 for c in cells]
+            widths_ch = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 4))) for c in cells]
         LBL = "font-size:.62rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap"
         CELL = "font-weight:600;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
         deco = "text-decoration:line-through;opacity:.6;" if done else ""
@@ -632,16 +637,14 @@ def render_item(it, tab, ncount=None):
         tracks, need = [], 0.0
         for c, w in zip(cells, widths_ch):
             k = c["key"]
-            if k == "status":
-                tracks.append(f"{w:.1f}ch"); need += w              # Status: width of the longest status of this tab, never shrinks
-            elif k in DUAL_MIN:
-                tracks.append(f"minmax({DUAL_MIN[k]}ch,{w:.1f}ch)"); need += min(w, DUAL_MIN[k])
-            else:
-                tracks.append(f"{w:.1f}ch"); need += w
+            if k in DUAL_MIN:     # Client / Task / Fund / Reason: may lose a few letters (...) on a narrow screen
+                tracks.append(f"minmax({em_w(k, DUAL_MIN[k]):.1f}em,{w:.1f}em)"); need += 0.8 * w
+            else:                 # Priority / Due / ID / Amount / Status: always their full text
+                tracks.append(f"{w:.1f}em"); need += w
         cols_css = " ".join(tracks)
         gaps = (len(cells) - 1) * 8
-        # if even that is too wide, the whole row's text gets a little smaller so Status is never cut
-        fs = f"font-size:.82rem;font-size:clamp(.58rem,calc((100cqw - {gaps}px) / {need * 0.56:.1f}),.88rem)"
+        # biggest readable size that fits the row (never below .74rem, never above .88rem)
+        fs = f"font-size:.8rem;font-size:clamp(.74rem,calc((100cqw - {gaps}px) / {need:.1f}),.88rem)"
         c2.markdown(f"<div style='container-type:inline-size;width:100%'><div style='display:grid;"
                     f"grid-template-columns:{cols_css};column-gap:.5rem;align-items:center;{fs};{deco}'>{out}</div></div>",
                     unsafe_allow_html=True)
@@ -1410,7 +1413,8 @@ else:
     [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"]{gap:.45rem}
     [class*="st-key-cmp_"] button{background:linear-gradient(135deg,#34d399,#059669);border:none;border-radius:999px;
         box-shadow:0 3px 10px rgba(5,150,105,.35);transition:all .15s ease}
-    [class*="st-key-cmp_"] button p{color:#fff;font-weight:600}
+    [class*="st-key-cmp_"] button p{color:#fff;font-weight:600;font-size:.8rem;white-space:nowrap}
+    [class*="st-key-cmp_"] button{padding:.2rem .45rem;min-height:2rem}
     [class*="st-key-cmp_"] button:hover{transform:translateY(-1px) scale(1.04);box-shadow:0 6px 16px rgba(5,150,105,.45)}
     [class*="st-key-reo_"] button{border-radius:999px;border:1px dashed #9ca3af}
     </style>""", unsafe_allow_html=True)
