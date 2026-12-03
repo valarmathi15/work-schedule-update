@@ -522,7 +522,7 @@ def render_item(it, tab, ncount=None):
     i = it["id"]
     done = bool(it["done_at"])
     late = (not done) and it["due"] and date.fromisoformat(it["due"]) < date.today()
-    widths = [0.04, 0.78, 0.03, 0.15] if tab in DUAL else [0.05, 0.57, 0.08, 0.20]  # Mutual funds: wide, one-line row
+    widths = [0.04, 0.80, 0.03, 0.13] if tab in DUAL else [0.05, 0.57, 0.08, 0.20]  # Mutual funds: wide, one-line row
     cs, c2, c4, c3 = st.columns(widths, vertical_alignment="center")
     ttl, rsn = split_reason(it)
     label = (f"**{it['grp']}** · " if it["grp"] else "") + ttl
@@ -540,33 +540,51 @@ def render_item(it, tab, ncount=None):
         r_cat, _, r_why = (rsn or "").partition(" → ")
         reason_cell = cell("Reason", r_why, f"{r_cat} → {r_why}" if r_why else "")
         grp_clean = re.sub(r"\s+", " ", it["grp"] or "").strip()
+        # every column is minmax(0, ...) so long text can never push the other columns around
         if tab == "mf":
             m = re.match(r"^(\S+) ?\((.*?)\)$", grp_clean)
             cid, cname = (m.group(1), m.group(2).strip()) if m else ("", grp_clean)
             m2 = re.match(r"^(.*) · (₹[\d,]+)$", ttl)
             fund, amt = (m2.group(1), m2.group(2)) if m2 else (ttl, "")
             cells = cell("Client", cname) + cell("ID", cid) + cell("Fund", fund) + cell("Amount", amt) + reason_cell
-            cols_css = "1.1fr 1.1fr 1.7fr .8fr 1.4fr"
+            cols_css = "minmax(0,1.1fr) minmax(0,1.1fr) minmax(0,1.7fr) minmax(0,.8fr) minmax(0,1.4fr)"
         else:
             cells = cell("Client", grp_clean) + cell("Task", ttl) + reason_cell
-            cols_css = "1.1fr 2fr 1.5fr"
-        if not done:
-            pc = {"p1": "#dc2626", "p2": "#c2410c", "p3": "#16a34a"}.get(it["status"], "#6b7280")
-            sg = it["stage"] if it["stage"] in MF_STAGES else "new"
-            sc = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626"}[sg]
-            cells += (f"<div style='min-width:0'><div style='{LBL}'>Priority</div>"
-                      f"<div style='{VAL};color:{pc};font-weight:700'>{html.escape(LAB.get(it['status'], ''))}</div></div>")
-            # Status = what they are doing now (stage + the step taken)
-            step_txt = it["step"] or ""
-            tip = (step_txt + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] and step_txt else "")) or LAB[sg]
-            cells += (f"<div style='min-width:0'><div style='{LBL}'>Status</div>"
-                      f"<div style='{VAL}' title='{html.escape(tip)}'><span style='color:{sc};font-weight:800'>● {html.escape(LAB[sg])}</span>"
-                      + (f"<span style='font-weight:500'> · {html.escape(step_txt)}</span>" if step_txt else "") + "</div></div>")
-            cols_css += " .9fr 2.2fr"
-            if it["due"]:
-                dtag = "🔴 " if late else ("🟡 " if it["due"] == date.today().isoformat() else "")
-                cells += cell("Due", dtag + date.fromisoformat(it["due"]).strftime("%d %b"), fmt_d(it["due"]))
-                cols_css += " .8fr"
+            cols_css = "minmax(0,1.1fr) minmax(0,2fr) minmax(0,1.5fr)"
+        pc = {"p1": "#dc2626", "p2": "#c2410c", "p3": "#16a34a"}.get(it["status"], "#6b7280")
+        sg = it["stage"] if it["stage"] in MF_STAGES else "new"
+        sc = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626"}[sg]
+        # Status / Due must stay on ONE line (no 2-line clamp) - full text shows on hover
+        ONE = ("font-weight:600;font-size:.88rem;line-height:1.25;white-space:nowrap;"
+               "overflow:hidden;text-overflow:ellipsis")
+        cells += (f"<div style='min-width:0'><div style='{LBL}'>Priority</div>"
+                  f"<div style='{ONE};color:{pc};font-weight:700'>{html.escape(LAB.get(it['status'], ''))}</div></div>")
+        # Status = what they are doing now (stage + the step taken), always one line
+        step_txt = it["step"] or ""
+        tip = (step_txt + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] and step_txt else "")) or LAB[sg]
+        cells += (f"<div style='min-width:0'><div style='{LBL}'>Status</div>"
+                  f"<div style='{ONE}' title='{html.escape(tip)}'><span style='color:{sc};font-weight:800'>● {html.escape(LAB[sg])}</span>"
+                  + (f"<span style='font-weight:500'> · {html.escape(step_txt)}</span>" if step_txt else "") + "</div></div>")
+        # Due = ALWAYS shown: Completed / Overdue / Due today / Due <date> / No due date
+        today_d = date.today()
+        if done:
+            d_txt, d_col = "✅ Completed " + datetime.fromisoformat(it["done_at"]).strftime("%d %b"), "#16a34a"
+            d_tip = "Completed " + fmt_dt(it["done_at"]) + (f" (was due {fmt_d(it['due'])})" if it["due"] else "")
+        elif not it["due"]:
+            d_txt, d_col, d_tip = "— No due date", "#6b7280", "No due date set"
+        else:
+            dd = date.fromisoformat(it["due"])
+            n_late = (today_d - dd).days
+            d_tip = "Due " + fmt_d(it["due"])
+            if dd < today_d:
+                d_txt, d_col = f"🔴 Overdue · {dd.strftime('%d %b')} ({n_late}d)", "#dc2626"
+            elif dd == today_d:
+                d_txt, d_col = "🟡 Due today", "#b45309"
+            else:
+                d_txt, d_col = f"🟢 Due {dd.strftime('%d %b')}", "#16a34a"
+        cells += (f"<div style='min-width:0'><div style='{LBL}'>Due</div>"
+                  f"<div style='{ONE};color:{d_col}' title='{html.escape(d_tip)}'>{html.escape(d_txt)}</div></div>")
+        cols_css += " minmax(0,.8fr) minmax(0,3fr) minmax(150px,1.2fr)"
         c2.markdown(f"<div style='display:grid;grid-template-columns:{cols_css};gap:.2rem .8rem;{deco}'>{cells}</div>",
                     unsafe_allow_html=True)
         grid_meta = not done
