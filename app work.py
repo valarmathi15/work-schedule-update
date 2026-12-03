@@ -564,11 +564,25 @@ def mf_add_form():
 
 MULTI_TABS = ("follow",)
 
+# Follow-ups: category -> reasons. Edit these lists to change the dropdown.
+# "Angel One task" and "Others" have no list: the reason is typed.
+FU_TYPED = ("Angel One task", "Others")
+FU_REASONS = {
+    "Account opening": ["KYC pending", "Documents pending", "E-sign pending", "Bank / nominee details pending",
+                        "Account not activated yet"],
+    "Execution": ["Order not placed", "Funds not added", "Waiting for client confirmation", "Price / limit not reached"],
+    "Business manager side": ["Waiting for manager approval", "Query raised to manager", "Manager to call client",
+                              "Plan / brokerage change request"],
+    "Angel One task": [],
+    "Others": [],
+}
+FU_ROW_KEYS = ("_task_", "_cat_", "_reason_", "_other_")
+
 
 def _mt_reset(tab):
     ss = st.session_state
     for k in list(ss.keys()):
-        if k.startswith(f"{tab}_task_"):
+        if any(k.startswith(f"{tab}{p}") for p in FU_ROW_KEYS):
             del ss[k]
     ss[f"{tab}_rows"] = 1
     ss[f"{tab}_client"] = ""
@@ -585,17 +599,35 @@ def on_mt_less(tab):
     ss = st.session_state
     n = ss.get(f"{tab}_rows", 1)
     if n > 1:
-        ss.pop(f"{tab}_task_{n - 1}", None)
+        for p in FU_ROW_KEYS:
+            ss.pop(f"{tab}{p}{n - 1}", None)
         ss[f"{tab}_rows"] = n - 1
 
 
 def on_mt_add(tab):
     ss = st.session_state
-    tasks = [ss.get(f"{tab}_task_{n}", "").strip() for n in range(ss.get(f"{tab}_rows", 1))]
-    tasks = [t for t in tasks if t]
-    if not tasks:
-        ss[f"{tab}_err"] = "Oru task / plan-aavadhu type pannunga."
-        return
+    tasks = []
+    for n in range(ss.get(f"{tab}_rows", 1)):
+        tag = f"Task {n + 1}: "
+        task = ss.get(f"{tab}_task_{n}", "").strip()
+        cat = ss.get(f"{tab}_cat_{n}", "(select)")
+        if not task:
+            ss[f"{tab}_err"] = tag + "Task / plan type pannunga."
+            return
+        if cat == "(select)":
+            ss[f"{tab}_err"] = tag + "Category select pannunga."
+            return
+        if cat in FU_TYPED:
+            reason = ss.get(f"{tab}_other_{n}", "").strip()
+            if not reason:
+                ss[f"{tab}_err"] = tag + f"{cat}-ku reason type pannunga."
+                return
+        else:
+            reason = ss.get(f"{tab}_reason_{n}", "(select)")
+            if reason == "(select)":
+                ss[f"{tab}_err"] = tag + "Reason select pannunga."
+                return
+        tasks.append(f"{task} · {cat} → {reason}")
     client = ss.get(f"{tab}_client", "").strip()
     for t in tasks:
         add_item(tab, client, t, None, ss[f"{tab}_status"], ss[f"{tab}_added"], ss.get(f"{tab}_due"))
@@ -624,7 +656,20 @@ def multi_add_form(tab):
         st.text_input(cfg["tag"], key=f"{tab}_client")
         rows = ss[f"{tab}_rows"]
         for n in range(rows):
-            st.text_input(f"Task / plan {n + 1}" if rows > 1 else "Task / plan", key=f"{tab}_task_{n}", placeholder=cfg["ph"])
+            with st.container(border=True):
+                st.text_input(f"Task / plan {n + 1}" if rows > 1 else "Task / plan", key=f"{tab}_task_{n}", placeholder=cfg["ph"])
+                c1, c2 = st.columns(2)
+                c1.selectbox("Category", ["(select)"] + list(FU_REASONS), key=f"{tab}_cat_{n}")
+                cat = ss.get(f"{tab}_cat_{n}", "(select)")
+                if cat in FU_TYPED:
+                    c2.text_input("Reason (type here)", key=f"{tab}_other_{n}", placeholder="Type the reason")
+                elif cat != "(select)":
+                    names = FU_REASONS[cat]
+                    if ss.get(f"{tab}_reason_{n}") not in names:
+                        ss[f"{tab}_reason_{n}"] = "(select)"
+                    c2.selectbox("Reason", ["(select)"] + names, key=f"{tab}_reason_{n}")
+                else:
+                    c2.selectbox("Reason", ["(select category first)"], key=f"{tab}_rd_{n}", disabled=True)
         m1, m2, _ = st.columns([1.3, 1.5, 4])
         m1.button("➕ Add another task", key=f"{tab}_more", on_click=on_mt_more, args=(tab,))
         if rows > 1:
