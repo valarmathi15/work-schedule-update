@@ -863,8 +863,9 @@ def reason_filter(tab, rows, hist, c1, c2, extra=None):
     ck, rk = f"rc_{tab}", f"rr_{tab}"
     if ss.get(ck) not in cats:
         ss[ck] = "All"
+    n_open = {c: sum(1 for r in rows if parts(r)[0] == c) for c in cats if c != "All" and c not in extra}
     pick = c1.selectbox("Filter" if extra else "Reason category", cats, key=ck,
-                        format_func=lambda c: extra.get(c) or ("All categories" if c == "All" else c))
+                        format_func=lambda c: extra.get(c) or ("All categories" if c == "All" else f"{c} ({n_open.get(c, 0)})"))
     pr = "All"
     if pick != "All" and pick not in extra:
         opts = ["All"] + sorted({parts(r)[1] for r in rows + hist if parts(r)[0] == pick and parts(r)[1]})
@@ -961,7 +962,7 @@ def tab_view(tab, search):
                 render_item(r, tab, nc)
                 st.divider()
         else:
-            st.info("Nothing open here for this filter. Add an item above, or change the filter.")
+            st.info("Nothing open under this filter. Completed ones are in 'Completed history'. Add an item above, or change the filter.")
 
     def show_history():
         st.subheader("Completed history")
