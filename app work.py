@@ -9,6 +9,7 @@ Set the WT_DB environment variable to keep the database somewhere else.
 """
 import io
 import os
+import re
 import sqlite3
 from datetime import date, datetime
 
@@ -80,7 +81,7 @@ DB_URL = _db_url()
 PG_SCHEMA = """
 CREATE TABLE IF NOT EXISTS items(
     id SERIAL PRIMARY KEY, tab TEXT, grp TEXT, title TEXT, kind TEXT, status TEXT, added TEXT,
-    due TEXT, done_at TEXT, created_at TEXT, owner TEXT, seen_notes INTEGER DEFAULT 0);
+    due TEXT, done_at TEXT, created_at TEXT, owner TEXT, seen_notes INTEGER DEFAULT 0, reason TEXT);
 CREATE TABLE IF NOT EXISTS notes(id SERIAL PRIMARY KEY, item_id INTEGER, ts TEXT, text TEXT);
 CREATE TABLE IF NOT EXISTS daily(id SERIAL PRIMARY KEY, title TEXT, owner TEXT);
 CREATE TABLE IF NOT EXISTS daily_log(day TEXT, daily_id INTEGER, PRIMARY KEY(day, daily_id));
@@ -99,6 +100,7 @@ class PGConn:
         self._connect()
         cur = self.c.cursor()
         cur.execute(PG_SCHEMA)
+        cur.execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS reason TEXT")
         cur.close()
 
     def _connect(self):
@@ -182,6 +184,8 @@ def conn():
     for t in ("items", "daily", "log"):
         if "owner" not in [r[1] for r in c.execute(f"PRAGMA table_info({t})")]:
             c.execute(f"ALTER TABLE {t} ADD COLUMN owner TEXT")
+    if "reason" not in [r[1] for r in c.execute("PRAGMA table_info(items)")]:
+        c.execute("ALTER TABLE items ADD COLUMN reason TEXT")
     if "seen_notes" not in [r[1] for r in c.execute("PRAGMA table_info(items)")]:
         c.execute("ALTER TABLE items ADD COLUMN seen_notes INTEGER DEFAULT 0")
         c.execute("UPDATE items SET seen_notes=(SELECT COUNT(*) FROM notes WHERE notes.item_id=items.id)")
@@ -284,10 +288,11 @@ def when_text(it):
 
 
 # ---------- callbacks (each one saves + logs) ----------
-def add_item(tab, grp, title, kind, status, added, due):
-    cur = x("INSERT INTO items(tab,grp,title,kind,status,added,due,created_at,owner) VALUES(?,?,?,?,?,?,?,?,?)",
-            (tab, grp, title, kind, status, added.isoformat(), due.isoformat() if due else None, now(), emp()))
-    log(tab, title, "Added", f"Added date {added.isoformat()}" + (f", due {due.isoformat()}" if due else ""), cur.lastrowid)
+def add_item(tab, grp, title, kind, status, added, due, reason=None):
+    cur = x("INSERT INTO items(tab,grp,title,kind,status,added,due,created_at,owner,reason) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (tab, grp, title, kind, status, added.isoformat(), due.isoformat() if due else None, now(), emp(), reason))
+    log(tab, title, "Added", f"Added date {added.isoformat()}" + (f", due {due.isoformat()}" if due else "")
+        + (f", reason {reason}" if reason else ""), cur.lastrowid)
 
 
 def on_done(i, key):
@@ -386,6 +391,28 @@ def on_msg_toggle(i):
         x("UPDATE items SET seen_notes=(SELECT COUNT(*) FROM notes WHERE item_id=?) WHERE id=?", (i, i))
 
 
+def split_reason(it):
+    """(task text, 'Category → Reason'). Older items kept the reason inside the title, so split it out."""
+    if it["reason"]:
+        return it["title"], it["reason"]
+    m = re.match(r"^(.*) · ([^·→]+ → .+)$", it["title"])
+    return (m.group(1), m.group(2)) if m else (it["title"], None)
+
+
+def reason_chip(col, rsn):
+    cat, _, rr = rsn.partition(" → ")
+    if not rr:
+        cat, rr = "", rsn
+    short = rr if len(rr) <= 38 else rr[:36] + "…"
+    with col.popover("🏷 " + short):
+        if cat:
+            st.markdown(f"**Category:** {cat}")
+        st.markdown(f"**Reason:** {rr}")
+        exp = dict(MF_REASONS.get(cat, [])).get(rr)
+        if exp:
+            st.caption(exp)
+
+
 def on_select(i):
     ss = st.session_state
     ss["sel_item"] = i if ss.get(f"sel_{i}") else None
@@ -425,7 +452,8 @@ def render_item(it, tab, ncount=None):
     done = bool(it["done_at"])
     late = (not done) and it["due"] and date.fromisoformat(it["due"]) < date.today()
     cs, c2, c4, c3 = st.columns([0.05, 0.57, 0.08, 0.20], vertical_alignment="center")
-    label = (f"**{it['grp']}** · " if it["grp"] else "") + it["title"]
+    ttl, rsn = split_reason(it)
+    label = (f"**{it['grp']}** · " if it["grp"] else "") + ttl
     if it["kind"] and it["kind"] != "Project":
         label += f" _({it['kind']})_"
     c2.markdown(f"~~{label}~~" if done else label)
@@ -441,6 +469,8 @@ def render_item(it, tab, ncount=None):
             tag_txt = "Due "
         meta += (" · " if meta else "") + tag_txt + fmt_d(it["due"])
     c2.caption(meta)
+    if rsn:
+        reason_chip(c2, rsn)
     m_open = st.session_state.get(f"mopen_{i}", False)
     notes = q("SELECT * FROM notes WHERE item_id=? ORDER BY id", (i,)) if (m_open or ncount is None) else []
     total_notes = len(notes) if ncount is None else ncount.get(i, 0)
@@ -545,15 +575,15 @@ def on_mf_add():
             if not detail:
                 ss["mf_err"] = tag + "Others-na issue enna nu type pannunga."
                 return
-            titles.append(f"{fund} · {amt} · Others: {detail}")
+            titles.append((f"{fund} · {amt}", f"Others → {detail}"))
         else:
             if reason == "(select)":
                 ss["mf_err"] = tag + "Specific reason select pannunga."
                 return
-            titles.append(f"{fund} · {amt} · {cat} → {reason}")
+            titles.append((f"{fund} · {amt}", f"{cat} → {reason}"))
     client = ss.get("mf_client", "").strip()
-    for t in titles:
-        add_item("mf", client, t, None, ss["mf_status"], ss["mf_added"], ss.get("mf_due"))
+    for t, rs in titles:
+        add_item("mf", client, t, None, ss["mf_status"], ss["mf_added"], ss.get("mf_due"), rs)
     ss.pop("mf_err", None)
     _mf_reset()
     ss["mf_show"] = False
@@ -678,10 +708,10 @@ def on_mt_add(tab):
             if reason == "(select)":
                 ss[f"{tab}_err"] = tag + "Reason select pannunga."
                 return
-        tasks.append(f"{task} · {cat} → {reason}")
+        tasks.append((task, f"{cat} → {reason}"))
     client = ss.get(f"{tab}_client", "").strip()
-    for t in tasks:
-        add_item(tab, client, t, None, ss[f"{tab}_status"], ss[f"{tab}_added"], ss.get(f"{tab}_due"))
+    for t, rs in tasks:
+        add_item(tab, client, t, None, ss[f"{tab}_status"], ss[f"{tab}_added"], ss.get(f"{tab}_due"), rs)
     ss.pop(f"{tab}_err", None)
     _mt_reset(tab)
     ss[f"{tab}_show"] = False
@@ -878,10 +908,10 @@ def activity_log():
 def export_excel():
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        cols = ["owner", "grp", "title", "kind", "status", "added", "due", "done_at"]
+        cols = ["owner", "grp", "title", "reason", "kind", "status", "added", "due", "done_at"]
         for t, cfg in CFG.items():
             df = pd.DataFrame([dict(r) for r in q(f"SELECT {','.join(cols)} FROM items WHERE tab=? ORDER BY owner", (t,))], columns=cols)
-            df.columns = ["Employee", "Project/Client", "Task/Plan", "Type", "Status", "Added", "Due", "Completed at"]
+            df.columns = ["Employee", "Project/Client", "Task/Plan", "Reason", "Type", "Status", "Added", "Due", "Completed at"]
             df.to_excel(w, sheet_name=cfg["nav"], index=False)
         lc = ["ts", "owner", "tab", "title", "action", "detail"]
         pd.DataFrame([dict(r) for r in q(f"SELECT {','.join(lc)} FROM log ORDER BY id DESC")], columns=lc).to_excel(
