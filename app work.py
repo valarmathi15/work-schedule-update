@@ -469,8 +469,6 @@ def render_item(it, tab, ncount=None):
             tag_txt = "Due "
         meta += (" · " if meta else "") + tag_txt + fmt_d(it["due"])
     c2.caption(meta)
-    if rsn:
-        reason_chip(c2, rsn)
     m_open = st.session_state.get(f"mopen_{i}", False)
     notes = q("SELECT * FROM notes WHERE item_id=? ORDER BY id", (i,)) if (m_open or ncount is None) else []
     total_notes = len(notes) if ncount is None else ncount.get(i, 0)
@@ -497,6 +495,9 @@ def render_item(it, tab, ncount=None):
         w2.button("Yes, delete", key=f"rmy_{i}", type="primary", on_click=on_remove, args=(i,))
         w3.button("Cancel", key=f"rmn_{i}", on_click=lambda k=ckey: st.session_state.update({k: False}))
     if is_open:
+        if rsn:
+            cat_, _, rr_ = rsn.partition(" → ")
+            st.markdown(f"🏷 **Reason:** {cat_ + ' → ' if rr_ else ''}{rr_ or cat_}")
         if not done:
             sts = CFG[tab]["statuses"]
             st.selectbox("Status / priority", sts, index=sts.index(it["status"]) if it["status"] in sts else 0,
