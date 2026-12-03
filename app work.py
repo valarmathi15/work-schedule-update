@@ -604,11 +604,40 @@ def calc_colw(tab, items):
     return out
 
 
+DUAL_WIDTHS = [0.02, 0.855, 0.02, 0.105]   # checkbox | the one-line row | count | action button
+
+
+def dual_layout(widths_em):
+    """Grid columns + font size shared by the header row and every work row, so they line up exactly."""
+    tracks = [f"{w:.1f}em" for w in widths_em[:-1]] + ["minmax(14em,1fr)"]
+    gaps = (len(widths_em) - 1) * 8
+    fs = f"font-size:.8rem;font-size:clamp(.74rem,calc((100cqw - {gaps}px) / {sum(widths_em):.1f}),.88rem)"
+    return " ".join(tracks), fs
+
+
+def render_dual_header(tab, items):
+    """Client | ID | Fund | Amount | ... written ONCE above the rows (not inside every row)."""
+    items = [x for x in items if tab == "follow" or x["grp"]]
+    if tab not in DUAL or not items:
+        return
+    cells = dual_cells(items[0], tab)
+    widths_em = COLW.get(tab)
+    if not widths_em or len(widths_em) != len(cells):
+        widths_em = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 4))) for c in cells]
+    cols_css, fs = dual_layout(widths_em)
+    hs = "min-width:0;white-space:nowrap;font-size:.72em;font-weight:700;opacity:.6;text-transform:uppercase;letter-spacing:.05em"
+    hdr = "".join(f"<div style='{hs}'>{c['label']}</div>" for c in cells)
+    h2 = st.columns(DUAL_WIDTHS, vertical_alignment="center")[1]
+    h2.markdown(f"<div style='container-type:inline-size;width:100%'><div style='display:grid;"
+                f"grid-template-columns:{cols_css};column-gap:.5rem;{fs}'>{hdr}</div></div>", unsafe_allow_html=True)
+    st.markdown(THIN_HR, unsafe_allow_html=True)
+
+
 def render_item(it, tab, ncount=None):
     i = it["id"]
     done = bool(it["done_at"])
     late = (not done) and it["due"] and date.fromisoformat(it["due"]) < date.today()
-    widths = [0.02, 0.855, 0.02, 0.105] if tab in DUAL else [0.05, 0.57, 0.08, 0.20]  # Mutual funds: wide, one-line row
+    widths = DUAL_WIDTHS if tab in DUAL else [0.05, 0.57, 0.08, 0.20]  # Mutual funds: wide, one-line row
     cs, c2, c4, c3 = st.columns(widths, vertical_alignment="center")
     ttl, rsn = split_reason(it)
     label = (f"**{it['grp']}** · " if it["grp"] else "") + ttl
@@ -620,7 +649,6 @@ def render_item(it, tab, ncount=None):
         cells, widths_ch = dual_cells(it, tab), COLW.get(tab)
         if not widths_ch or len(widths_ch) != len(cells):
             widths_ch = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 4))) for c in cells]
-        LBL = "font-size:.62rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap"
         CELL = "font-weight:600;line-height:1.35;white-space:nowrap"
         CELL_WRAP = "font-weight:600;line-height:1.35;white-space:normal"
         deco = "text-decoration:line-through;opacity:.6;" if done else ""
@@ -633,15 +661,8 @@ def render_item(it, tab, ncount=None):
                 style = CELL_WRAP
             else:
                 style = CELL + (f";color:{c['color']}" if c.get("color") else "")
-            out += (f"<div style='min-width:0'><div style='{LBL}'>{c['label']}</div>"
-                    f"<div style='{style}' title='{html.escape(c['tip'] or c['text'])}'>{inner}</div></div>")
-        # every column = full width of its longest text (nothing cut). Only Status takes the leftover space and,
-        # if a status is still too long for it, wraps onto a 2nd line - so every word is always visible.
-        tracks = [f"{w:.1f}em" for c, w in zip(cells[:-1], widths_ch[:-1])] + ["minmax(14em,1fr)"]
-        need = sum(widths_ch)
-        cols_css = " ".join(tracks)
-        gaps = (len(cells) - 1) * 8
-        fs = f"font-size:.8rem;font-size:clamp(.74rem,calc((100cqw - {gaps}px) / {need:.1f}),.88rem)"
+            out += (f"<div style='min-width:0'><div style='{style}' title='{html.escape(c['tip'] or c['text'])}'>{inner}</div></div>")
+        cols_css, fs = dual_layout(widths_ch)
         c2.markdown(f"<div style='container-type:inline-size;width:100%'><div style='display:grid;"
                     f"grid-template-columns:{cols_css};column-gap:.5rem;align-items:center;{fs};{deco}'>{out}</div></div>",
                     unsafe_allow_html=True)
@@ -1084,6 +1105,7 @@ def tab_view(tab, search):
         COLW[tab] = calc_colw(tab, list(rows) + list(hist))
     def show_open():
         if rows:
+            render_dual_header(tab, rows)
             for r in rows:
                 render_item(r, tab, nc)
                 st.markdown(THIN_HR, unsafe_allow_html=True)
@@ -1093,6 +1115,7 @@ def tab_view(tab, search):
     def show_history():
         st.subheader("Completed history")
         if hist:
+            render_dual_header(tab, hist)
             for r in hist:
                 render_item(r, tab, nc)
                 st.markdown(THIN_HR, unsafe_allow_html=True)
