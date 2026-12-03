@@ -535,7 +535,7 @@ def split_client_id(grp):
 
 COLW = {}  # per tab: column widths (in characters) so every row lines up
 DUAL_CAP = {"client": 60, "id": 14, "fund": 60, "amount": 10, "task": 60, "reason": 60,
-            "priority": 10, "due": 17, "status": 90}   # nothing is cut with "..."
+            "priority": 10, "due": 17, "poc": 24, "status": 90}   # nothing is cut with "..."
 DUAL_MIN = {"client": 8, "task": 12, "fund": 14, "reason": 12}   # characters   # only these may shrink (with ...), Status never does
 
 
@@ -546,7 +546,8 @@ def dual_cells(it, tab):
     r_cat, _, r_why = (rsn or "").partition(" → ")
     why = r_why or r_cat
     grp = re.sub(r"\s+", " ", it["grp"] or "").strip()
-    C = lambda key, label, text, tip="", color="": dict(key=key, label=label, text=text or "", tip=tip, color=color)
+    C = lambda key, label, text, tip="", color="", fv=None: dict(key=key, label=label, text=text or "", tip=tip, color=color,
+                                                                  fv=(text if fv is None else fv) or "")
     if tab == "mf":
         cname, cid = split_client_id(grp)
         m2 = re.match(r"^(.*) · (₹[\d,]+)$", ttl)
@@ -561,26 +562,28 @@ def dual_cells(it, tab):
     # Due is ALWAYS shown: Completed / Overdue / Due today / Due <date> / No due date
     today_d = date.today()
     if done:
-        d_txt, d_col = "✅ Done " + datetime.fromisoformat(it["done_at"]).strftime("%d %b"), "#16a34a"
+        d_txt, d_col, d_fv = "✅ Done " + datetime.fromisoformat(it["done_at"]).strftime("%d %b"), "#16a34a", "Completed"
         d_tip = "Completed " + fmt_dt(it["done_at"]) + (f" (was due {fmt_d(it['due'])})" if it["due"] else "")
     elif not it["due"]:
-        d_txt, d_col, d_tip = "— No due date", "#6b7280", "No due date set"
+        d_txt, d_col, d_tip, d_fv = "— No due date", "#6b7280", "No due date set", "No due date"
     else:
         dd = date.fromisoformat(it["due"])
         d_tip = "Due " + fmt_d(it["due"])
         if dd < today_d:
-            d_txt, d_col = f"🔴 Overdue {dd.strftime('%d %b')}", "#dc2626"
+            d_txt, d_col, d_fv = f"🔴 Overdue {dd.strftime('%d %b')}", "#dc2626", "Overdue"
             d_tip += f" ({(today_d - dd).days} day(s) late)"
         elif dd == today_d:
-            d_txt, d_col = "🟡 Due today", "#b45309"
+            d_txt, d_col, d_fv = "🟡 Due today", "#b45309", "Due today"
         else:
-            d_txt, d_col = f"🟢 Due {dd.strftime('%d %b')}", "#16a34a"
-    cells.append(C("due", "Due", d_txt, d_tip, d_col))
+            d_txt, d_col, d_fv = f"🟢 Due {dd.strftime('%d %b')}", "#16a34a", "Upcoming"
+    cells.append(C("due", "Due", d_txt, d_tip, d_col, d_fv))
+    # POC = point of contact: the employee who is doing this work (only the admin can change it)
+    cells.append(C("poc", "POC", it["owner"] or "", "Point of contact: who is doing this work"))
     sg = it["stage"] if it["stage"] in MF_STAGES else "new"
     step = it["step"] or ""
     sc = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626"}[sg]
     tip = (step + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] and step else "")) or LAB[sg]
-    st_cell = C("status", "Status", "● " + LAB[sg] + (" · " + step if step else ""), tip, sc)
+    st_cell = C("status", "Status", "● " + LAB[sg] + (" · " + step if step else ""), tip, sc, LAB[sg])
     st_cell.update(stage=LAB[sg], step=step)
     cells.append(st_cell)
     return cells
@@ -615,21 +618,71 @@ def dual_layout(widths_em):
     return " ".join(tracks), fs
 
 
-def render_dual_header(tab, items):
-    """Client | ID | Fund | Amount | ... written ONCE above the rows (not inside every row)."""
-    items = [x for x in items if tab == "follow" or x["grp"]]
-    if tab not in DUAL or not items:
+HF_KEYS = {"mf": ["client", "id", "fund", "reason", "priority", "due", "poc", "status"],
+           "follow": ["client", "task", "reason", "priority", "due", "poc", "status"]}
+HF_ORDER = {"priority": ["Priority 1", "Priority 2", "Priority 3"],
+            "due": ["Overdue", "Due today", "Upcoming", "No due date", "Completed"],
+            "status": ["New", "In progress", "Waiting"]}
+
+
+def hf_vals(it, tab):
+    return {c["key"]: c["fv"] for c in dual_cells(it, tab)}
+
+
+def apply_hfilters(tab, items):
+    """Column filters from the header row: a work stays only if it matches the picks of EVERY filtered column."""
+    out = items
+    for k in HF_KEYS[tab]:
+        sel = st.session_state.get(f"hf_{tab}_{k}") or []
+        if sel:
+            out = [r for r in out if hf_vals(r, tab).get(k, "") in sel]
+    return out
+
+
+def clear_hfilters(tab):
+    for k in HF_KEYS[tab]:
+        st.session_state[f"hf_{tab}_{k}"] = []
+
+
+def render_dual_header(tab, all_items):
+    """Client | ID | Fund | ... written ONCE above the rows; every title is also a filter (click it)."""
+    pool = [x for x in all_items if tab == "follow" or x["grp"]]
+    if tab not in DUAL or not pool:
         return
-    cells = dual_cells(items[0], tab)
+    ss = st.session_state
+    cells = dual_cells(pool[0], tab)
     widths_em = COLW.get(tab)
     if not widths_em or len(widths_em) != len(cells):
         widths_em = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 4))) for c in cells]
     cols_css, fs = dual_layout(widths_em)
-    hs = "min-width:0;white-space:nowrap;font-size:.72em;font-weight:700;opacity:.6;text-transform:uppercase;letter-spacing:.05em"
-    hdr = "".join(f"<div style='{hs}'>{c['label']}</div>" for c in cells)
-    h2 = st.columns(DUAL_WIDTHS, vertical_alignment="center")[1]
-    h2.markdown(f"<div style='container-type:inline-size;width:100%'><div style='display:grid;"
-                f"grid-template-columns:{cols_css};column-gap:.5rem;{fs}'>{hdr}</div></div>", unsafe_allow_html=True)
+    kn = f"dhdr_{tab}"
+    # the header columns use EXACTLY the same grid as the rows, so titles sit right above the data
+    st.markdown(
+        f"<style>.st-key-{kn}{{container-type:inline-size}}"
+        f".st-key-{kn} [data-testid='stHorizontalBlock']{{display:grid!important;grid-template-columns:{cols_css};"
+        f"column-gap:.5rem;align-items:center;{fs}}}"
+        f".st-key-{kn} [data-testid='stColumn'],.st-key-{kn} [data-testid='column']"
+        f"{{width:auto!important;min-width:0!important;flex:none!important}}"
+        f".st-key-{kn} button{{padding:0!important;min-height:0!important;border:0!important;background:transparent!important;"
+        f"box-shadow:none!important;width:auto!important}}"
+        f".st-key-{kn} button p,.st-key-{kn} .dh{{font-size:.72em!important;font-weight:700!important;opacity:.7;"
+        f"text-transform:uppercase;letter-spacing:.05em;white-space:nowrap;margin:0}}"
+        f".st-key-{kn} button svg{{width:.9em;height:.9em}}</style>", unsafe_allow_html=True)
+    vals = [hf_vals(x, tab) for x in pool]
+    with st.columns(DUAL_WIDTHS, vertical_alignment="center")[1]:
+        with st.container(key=kn):
+            for col, c in zip(st.columns(len(cells)), cells):
+                k = c["key"]
+                if k not in HF_KEYS[tab]:
+                    col.markdown(f"<div class='dh'>{c['label']}</div>", unsafe_allow_html=True)
+                    continue
+                present = {v[k] for v in vals if v.get(k)}
+                order = HF_ORDER.get(k)
+                opts = [o for o in order if o in present] if order else sorted(present, key=str.lower)
+                wk = f"hf_{tab}_{k}"
+                ss[wk] = [v for v in ss.get(wk, []) if v in opts]
+                with col.popover(c["label"] + (" ●" if ss[wk] else "")):
+                    st.multiselect(f"Show only these {c['label']}", opts, key=wk, placeholder="All")
     st.markdown(THIN_HR, unsafe_allow_html=True)
 
 
@@ -745,7 +798,7 @@ def render_item(it, tab, ncount=None):
             p_col.selectbox("Priority", pris, index=pris.index(it["status"]) if it["status"] in pris else 0,
                             format_func=LAB.get, key=f"pr_{i}", on_change=on_priority, args=(i, f"pr_{i}"))
         if is_admin() and len(names) > 1:
-            o_col.selectbox("Assigned to", names, index=names.index(it["owner"]) if it["owner"] in names else 0,
+            o_col.selectbox("POC: who does this work (admin only)", names, index=names.index(it["owner"]) if it["owner"] in names else 0,
                             key=f"ow_{i}", on_change=on_owner, args=(i, f"ow_{i}"))
     if m_open:
         if notes:
@@ -1033,9 +1086,9 @@ def tab_view(tab, search):
     cfg = CFG[tab]
     has_reasons = tab in ("mf", "follow")
     if has_reasons:  # Add item button with the reason filter right beside it
-        bcol, f1, f2 = st.columns([0.16, 0.42, 0.42], vertical_alignment="bottom")
+        bcol, tcol = st.columns([0.16, 0.84], vertical_alignment="bottom")
     else:
-        bcol = f1 = f2 = None
+        bcol = tcol = None
     if tab == "mf":
         mf_add_form(bcol)
     elif tab in MULTI_TABS:
@@ -1060,38 +1113,19 @@ def tab_view(tab, search):
         rows = [r for r in rows if s in f"{r['grp']} {r['title']}".lower()]
         hist = [r for r in hist if s in f"{r['grp']} {r['title']}".lower()]
 
-    mf_tests = None
-    if tab in DUAL:
-        today_s = date.today().isoformat()
-        mf_tests = {
-            "p1": lambda r: r["status"] == "p1",
-            "p2": lambda r: r["status"] == "p2",
-            "p3": lambda r: r["status"] == "p3",
-            "progress": lambda r: r["due"] == today_s,
-            "overdue": lambda r: bool(r["due"]) and r["due"] < today_s,
-        }
-        mf_names = {"p1": "Priority 1", "p2": "Priority 2", "p3": "Priority 3",
-                    "progress": "In progress (due today)", "overdue": "Overdue"}
-        extra = {"All": f"All ({len(rows)})"}
-        for k, t in mf_tests.items():
-            extra["@" + k] = f"{mf_names[k]} ({sum(1 for r in rows if t(r))})"
-        extra["@history"] = f"Completed history ({len(hist)})"
-    else:
-        extra = None
-    if has_reasons:
-        rows, hist = reason_filter(tab, rows, hist, f1, f2, extra)
     nc = {r["item_id"]: r["n"] for r in q("SELECT item_id, COUNT(*) n FROM notes GROUP BY item_id")}
     show_hist_only = False
     present = sorted({r["status"] for r in rows}, key=lambda z: cfg["statuses"].index(z) if z in cfg["statuses"] else 99)
-    if tab in ("mf", "follow"):
-        if tab in DUAL:  # earliest due date first (no due date last); same date -> Priority 1, 2, 3
-            rows.sort(key=lambda r: (r["due"] is None, r["due"] or "",
-                                     cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99))
-        pick = st.session_state.get(f"rc_{tab}", "All")
-        if pick == "@history":
-            show_hist_only = True
-        elif pick.startswith("@"):
-            rows = [r for r in rows if mf_tests[pick[1:]](r)]
+    if tab in DUAL:
+        all_items = rows + hist                      # the filter lists are built from everything
+        rows, hist = apply_hfilters(tab, rows), apply_hfilters(tab, hist)
+        # earliest due date first (no due date last); same date -> Priority 1, 2, 3
+        rows.sort(key=lambda r: (r["due"] is None, r["due"] or "",
+                                 cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99))
+        t1, t2 = tcol.columns([0.4, 0.6], vertical_alignment="bottom")
+        show_hist_only = t1.toggle(f"Completed history ({len(hist)})", key=f"hist_{tab}")
+        if any(st.session_state.get(f"hf_{tab}_{k}") for k in HF_KEYS[tab]):
+            t2.button("✖ Clear filters", key=f"hfclr_{tab}", on_click=clear_hfilters, args=(tab,))
     else:  # status "tabs": every status is always listed, with how many works are in it
         opts = ["all"] + cfg["statuses"]
         saved = st.session_state.get(f"flt_{tab}_v", "all")
@@ -1105,17 +1139,17 @@ def tab_view(tab, search):
         COLW[tab] = calc_colw(tab, list(rows) + list(hist))
     def show_open():
         if rows:
-            render_dual_header(tab, rows)
+            render_dual_header(tab, all_items)
             for r in rows:
                 render_item(r, tab, nc)
                 st.markdown(THIN_HR, unsafe_allow_html=True)
         else:
-            st.info("Nothing open under this filter. Completed ones are in 'Completed history'. Add an item above, or change the filter.")
+            st.info("Nothing open under these filters. Clear the filters, tick 'Completed history', or add an item above.")
 
     def show_history():
         st.subheader("Completed history")
         if hist:
-            render_dual_header(tab, hist)
+            render_dual_header(tab, all_items)
             for r in hist:
                 render_item(r, tab, nc)
                 st.markdown(THIN_HR, unsafe_allow_html=True)
