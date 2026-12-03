@@ -472,19 +472,19 @@ def toggle_key(k):
     st.session_state[k] = not st.session_state.get(k, False)
 
 
-def toolbar(tab, ncount):
-    """Common action bar at the top: Notes / Details / Delete for the selected task."""
+def toolbar(tab, ncount, item=None):
+    """Action bar (Notes / Details / Status / Delete) shown right under the ticked task, so no scrolling back up."""
     ss = st.session_state
-    sel = ss.get("sel_item")
-    it = None
-    if sel:
+    sel = item["id"] if item else ss.get("sel_item")
+    it = item
+    if sel and not item:
         r = q("SELECT * FROM items WHERE id=? AND tab=?", (sel, tab))
         it = r[0] if r else None
     with st.container(border=True):
         cols = st.columns([0.30, 0.17, 0.17, 0.17, 0.19] if is_admin() else [0.40, 0.20, 0.20, 0.20],
                           vertical_alignment="center")
         if it:
-            cols[0].markdown("**Selected:** " + (f"{it['grp']} · " if it["grp"] else "") + it["title"])
+            cols[0].markdown("**✔ Selected** · actions for this task")
             unread = max(ncount.get(sel, 0) - (it["seen_notes"] or 0), 0)
         else:
             cols[0].caption("Tick the ☐ box on a task, then use the buttons here for that task.")
@@ -575,6 +575,8 @@ def render_item(it, tab, ncount=None):
         c4.markdown(f"💬 :green[**{unread}**]")
     elif total_notes:
         c4.caption(f"💬 {total_notes}")
+    if st.session_state.get("sel_item") == i and not done and ncount is not None:
+        toolbar(tab, ncount, it)
     okey = f"open_{i}"
     is_open = st.session_state.get(okey, False)
     ckey = f"cf_{i}"
@@ -935,7 +937,7 @@ def tab_view(tab, search):
     if has_reasons:
         rows, hist = reason_filter(tab, rows, hist, f1, f2, extra)
     nc = {r["item_id"]: r["n"] for r in q("SELECT item_id, COUNT(*) n FROM notes GROUP BY item_id")}
-    toolbar(tab, nc)
+    st.caption("☐ Tick a task: its Notes / Details / Status buttons appear right under it.")
     st.subheader(cfg["nav"])
     show_hist_only = False
     present = sorted({r["status"] for r in rows}, key=lambda z: cfg["statuses"].index(z) if z in cfg["statuses"] else 99)
