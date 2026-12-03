@@ -536,11 +536,27 @@ def render_item(it, tab, ncount=None):
         cell = lambda k, v: (f"<div><div style='font-size:.68rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em'>{k}</div>"
                              f"<div style='font-weight:600'>{html.escape(v) if v else '—'}</div></div>")
         deco = "text-decoration:line-through;opacity:.6;" if done else ""
+        cells = cell("Client", cname) + cell("ID", cid) + cell("Fund", fund) + cell("Amount", amt)
+        r_cat, _, r_why = (rsn or "").partition(" → ")
+        cells += (f"<div><div style='font-size:.68rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em'>Reason</div>"
+                  f"<div style='font-weight:600'>{html.escape(r_why) if r_why else '—'}</div>"
+                  + (f"<div style='font-size:.72rem;opacity:.6'>{html.escape(r_cat)}</div>" if r_why else "") + "</div>")
+        if not done:  # status goes into the same row, so no extra line under the work
+            pc = {"p1": "#dc2626", "p2": "#c2410c", "p3": "#16a34a"}.get(it["status"], "#6b7280")
+            sg = it["stage"] if it["stage"] in MF_STAGES else "new"
+            sc = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626"}[sg]
+            cells += (f"<div><div style='font-size:.68rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em'>Status</div>"
+                      f"<div style='font-weight:700'><span style='color:{pc}'>{html.escape(LAB.get(it['status'], ''))}</span>"
+                      f" · <span style='color:{sc}'>{html.escape(LAB[sg])}</span></div></div>")
+            if it["due"]:
+                dtag = "🔴 Overdue · " if late else ("🟡 Due today · " if it["due"] == date.today().isoformat() else "")
+                cells += cell("Due", dtag + fmt_d(it["due"]))
         c2.markdown("<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:.3rem 1rem;" + deco + "'>"
-                    + cell("Client", cname) + cell("ID", cid) + cell("Fund", fund) + cell("Amount", amt) + "</div>",
-                    unsafe_allow_html=True)
+                    + cells + "</div>", unsafe_allow_html=True)
+        grid_meta = not done
     else:
         c2.markdown(f"~~{label}~~" if done else label)
+        grid_meta = False
     meta = when_text(it)
     if not done and it["status"] in LAB:
         badge = f":{STATUS_COL.get(it['status'], 'gray')}[**{LAB[it['status']]}**]"
@@ -556,7 +572,8 @@ def render_item(it, tab, ncount=None):
         else:
             tag_txt = "Due "
         meta += (" · " if meta else "") + tag_txt + fmt_d(it["due"])
-    c2.caption(meta)
+    if not grid_meta:
+        c2.caption(meta)
     if it["step"]:
         # bright box: which status the work is in + the step taken
         stg_key = (it["stage"] if it["stage"] in MF_STAGES else "new") if tab in DUAL else it["status"]
