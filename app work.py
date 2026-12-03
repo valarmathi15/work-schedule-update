@@ -669,8 +669,9 @@ def tab_view(tab, search):
     present = sorted({r["status"] for r in rows}, key=lambda z: cfg["statuses"].index(z) if z in cfg["statuses"] else 99)
     if tab == "mf":
         today_s = date.today().isoformat()
-        rows.sort(key=lambda r: (cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99,
-                                 r["due"] is None, r["due"] or ""))
+        # earliest due date first (no due date last); same date -> Priority 1, 2, 3
+        rows.sort(key=lambda r: (r["due"] is None, r["due"] or "",
+                                 cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99))
         tests = {
             "all": lambda r: True,
             "p1": lambda r: r["status"] == "p1",
@@ -688,20 +689,29 @@ def tab_view(tab, search):
         pick = st.radio("Filter", ["all"] + present, format_func=lambda z: "All" if z == "all" else LAB[z],
                         horizontal=True, key=f"flt_{tab}", label_visibility="collapsed")
         rows = [r for r in rows if pick == "all" or r["status"] == pick]
-    if rows:
-        for r in rows:
-            render_item(r, tab, nc)
-            st.divider()
-    else:
-        st.info("Nothing open here yet. Add your first item above.")
+    def show_open():
+        if rows:
+            for r in rows:
+                render_item(r, tab, nc)
+                st.divider()
+        else:
+            st.info("Nothing open here yet. Add your first item above.")
 
-    st.subheader("Completed history")
-    if hist:
-        for r in hist:
-            render_item(r, tab, nc)
-            st.divider()
+    def show_history():
+        st.subheader("Completed history")
+        if hist:
+            for r in hist:
+                render_item(r, tab, nc)
+                st.divider()
+        else:
+            st.caption("Nothing completed yet. Tick an item and it moves here with the added date, completed date and days taken.")
+
+    if tab == "mf":  # Mutual funds: completed history on top, open items below
+        show_history()
+        show_open()
     else:
-        st.caption("Nothing completed yet. Tick an item and it moves here with the added date, completed date and days taken.")
+        show_open()
+        show_history()
 
 
 def overview():
