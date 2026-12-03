@@ -439,7 +439,13 @@ def split_reason(it):
     if it["reason"]:
         return it["title"], it["reason"]
     m = re.match(r"^(.*) · ([^·→]+ → .+)$", it["title"])
-    return (m.group(1), m.group(2)) if m else (it["title"], None)
+    if m:
+        return m.group(1), m.group(2)
+    # oldest items typed "... · Others: Bank Account freeze" (colon, no arrow)
+    m = re.match(r"^(.*) · (Others|Angel One task): (.+)$", it["title"])
+    if m:
+        return m.group(1), f"{m.group(2)} → {m.group(3)}"
+    return it["title"], None
 
 
 def reason_chip(col, rsn):
