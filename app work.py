@@ -940,7 +940,7 @@ def add_emp():
         same = [r["name"] for r in q("SELECT name FROM employees WHERE lower(name)=lower(?)", (name,))]
         if not same:
             x("INSERT INTO employees(name) VALUES(?)", (name,))
-        st.session_state["view"] = same[0] if same else name
+        st.session_state["view"] = st.session_state["view_w"] = same[0] if same else name
         st.session_state["new_emp"] = ""
 
 
@@ -958,12 +958,18 @@ with st.sidebar:
     st.text_input("➕ Add employee: type name, press Enter", key="new_emp", on_change=add_emp)
     employees = [r["name"] for r in q("SELECT name FROM employees ORDER BY name")]
     options = [TEAM] + employees
-    if st.session_state.get("view") not in options:
-        st.session_state["view"] = employees[0] if employees else TEAM
+    # The chosen employee is kept in "view" and in the page link (?emp=name), so a changing open-count
+    # or a reconnect can never jump back to the first employee.
+    want = st.session_state.get("view") or st.query_params.get("emp")
+    if want not in options:
+        want = employees[0] if employees else TEAM
     open_cnt = {r["owner"]: r["n"] for r in q(
         "SELECT owner, COUNT(*) n FROM items WHERE done_at IS NULL GROUP BY owner")}
-    st.radio("Click a name to open their work schedule", options, key="view",
-             format_func=lambda o: o if o == TEAM else f"{o}  ·  {open_cnt.get(o, 0)} open")
+    picked = st.radio("Click a name to open their work schedule", options, index=options.index(want), key="view_w",
+                      format_func=lambda o: o if o == TEAM else f"{o}  ·  {open_cnt.get(o, 0)} open")
+    st.session_state["view"] = picked
+    if st.query_params.get("emp") != picked:
+        st.query_params["emp"] = picked
     st.divider()
     if is_admin():
         st.success("🔓 Admin mode: you can reassign and delete tasks.")
@@ -975,7 +981,7 @@ with st.sidebar:
     else:
         st.warning("Admin password not set. Add ADMIN_PASSWORD in Streamlit Secrets, "
                    "otherwise nobody can delete or reassign tasks.")
-    mode = "Team overview" if st.session_state["view"] == TEAM else "Employee work"
+    mode = "Team overview" if picked == TEAM else "Employee work"
     search = st.text_input("Search tabs") if mode == "Employee work" else ""
     # built only when asked, so it does not slow down every click
     if st.session_state.get("xl_ready"):
