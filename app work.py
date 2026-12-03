@@ -33,6 +33,7 @@ CFG = {
     "mf": dict(nav="Mutual funds", tag="Client", ph="Status or action, e.g. SIP missed, informed",
                statuses=["p1", "p2", "p3"]),
 }
+THIN_HR = "<hr style='margin:.15rem 0;border:0;border-top:1px solid rgba(128,128,128,.25)'>"
 DUAL = ("mf", "follow")  # tabs with Priority 1/2/3 (status col) + New/In progress/Waiting (stage col)
 MF_STAGES = ["new", "progress", "waiting"]  # Mutual funds: status, kept separate from its priority
 LAB = {"open": "Planned", "pending": "Pending", "placed": "Order placed", "future": "Future",
@@ -937,8 +938,6 @@ def tab_view(tab, search):
     if has_reasons:
         rows, hist = reason_filter(tab, rows, hist, f1, f2, extra)
     nc = {r["item_id"]: r["n"] for r in q("SELECT item_id, COUNT(*) n FROM notes GROUP BY item_id")}
-    st.caption("☐ Tick a task: its Notes / Details / Status buttons appear right under it.")
-    st.subheader(cfg["nav"])
     show_hist_only = False
     present = sorted({r["status"] for r in rows}, key=lambda z: cfg["statuses"].index(z) if z in cfg["statuses"] else 99)
     if tab in ("mf", "follow"):
@@ -963,7 +962,7 @@ def tab_view(tab, search):
         if rows:
             for r in rows:
                 render_item(r, tab, nc)
-                st.divider()
+                st.markdown(THIN_HR, unsafe_allow_html=True)
         else:
             st.info("Nothing open under this filter. Completed ones are in 'Completed history'. Add an item above, or change the filter.")
 
@@ -972,7 +971,7 @@ def tab_view(tab, search):
         if hist:
             for r in hist:
                 render_item(r, tab, nc)
-                st.divider()
+                st.markdown(THIN_HR, unsafe_allow_html=True)
         else:
             st.caption("Nothing completed yet. Tick an item and it moves here with the added date, completed date and days taken.")
 
@@ -1189,9 +1188,12 @@ if mode == "Team overview":
     st.caption(date.today().strftime("%A, %d %B %Y"))
     team_overview(employees)
 else:
-    st.title(f"Work Tracker · {emp()}")
-    st.caption(date.today().strftime("%A, %d %B %Y"))
+    st.markdown(f"<div style='font-size:1.5rem;font-weight:700;line-height:1.2'>Work Tracker · {html.escape(emp())} "
+                f"<span style='font-size:.85rem;font-weight:400;opacity:.6'>· {date.today().strftime('%A, %d %B %Y')}</span></div>",
+                unsafe_allow_html=True)
     st.markdown("""<style>
+    .block-container{padding-top:2.2rem!important;padding-bottom:1rem!important}
+    [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"]{gap:.45rem}
     [class*="st-key-cmp_"] button{background:linear-gradient(135deg,#34d399,#059669);border:none;border-radius:999px;
         box-shadow:0 3px 10px rgba(5,150,105,.35);transition:all .15s ease}
     [class*="st-key-cmp_"] button p{color:#fff;font-weight:600}
@@ -1201,7 +1203,6 @@ else:
     # only the selected section is loaded (st.tabs would load all of them on every click)
     sections = ["Overview"] + [c["nav"] for c in CFG.values()] + ["Activity log"]
     sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
-    st.divider()
     if sel == "Overview":
         overview()
     elif sel == "Activity log":
