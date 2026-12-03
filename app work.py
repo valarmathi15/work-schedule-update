@@ -527,7 +527,20 @@ def render_item(it, tab, ncount=None):
     label = (f"**{it['grp']}** · " if it["grp"] else "") + ttl
     if it["kind"] and it["kind"] != "Project":
         label += f" _({it['kind']})_"
-    c2.markdown(f"~~{label}~~" if done else label)
+    if tab == "mf" and it["grp"]:
+        # Mutual funds: Client / ID / Fund / Amount as neat labelled cells
+        m = re.match(r"^\s*(\S+)\s*\((.*?)\)\s*$", re.sub(r"\s+", " ", it["grp"]))
+        cid, cname = (m.group(1), m.group(2).strip()) if m else ("", re.sub(r"\s+", " ", it["grp"]).strip())
+        m2 = re.match(r"^(.*) · (₹[\d,]+)$", ttl)
+        fund, amt = (m2.group(1), m2.group(2)) if m2 else (ttl, "")
+        cell = lambda k, v: (f"<div><div style='font-size:.68rem;opacity:.55;text-transform:uppercase;letter-spacing:.04em'>{k}</div>"
+                             f"<div style='font-weight:600'>{html.escape(v) if v else '—'}</div></div>")
+        deco = "text-decoration:line-through;opacity:.6;" if done else ""
+        c2.markdown("<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:.3rem 1rem;" + deco + "'>"
+                    + cell("Client", cname) + cell("ID", cid) + cell("Fund", fund) + cell("Amount", amt) + "</div>",
+                    unsafe_allow_html=True)
+    else:
+        c2.markdown(f"~~{label}~~" if done else label)
     meta = when_text(it)
     if not done and it["status"] in LAB:
         badge = f":{STATUS_COL.get(it['status'], 'gray')}[**{LAB[it['status']]}**]"
@@ -566,8 +579,9 @@ def render_item(it, tab, ncount=None):
     if done:
         c3.button("↩ Reopen", key=f"reo_{i}", on_click=on_reopen, args=(i,), use_container_width=True)
     else:
-        c3.button("✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,), use_container_width=True,
-                  help="Mark this work as completed")
+        c3.button("⏳ In progress" if tab in DUAL else "✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,),
+                  use_container_width=True,
+                  help="Click when this work is finished. It moves to Completed history" if tab in DUAL else "Mark this work as completed")
     # one select box per task; the common buttons at the top act on the selected task
     st.session_state[f"sel_{i}"] = (st.session_state.get("sel_item") == i)
     cs.checkbox("Select", key=f"sel_{i}", label_visibility="collapsed",
