@@ -345,6 +345,17 @@ def on_step_save(i):
         log(it["tab"], it["title"], "Step updated", step, i)
 
 
+def on_hold_toggle(i):
+    """Row button: In progress <-> On hold in one click."""
+    it = get(i)
+    if it["done_at"]:
+        return
+    old = eff_stage(it)
+    new = "progress" if old == "waiting" else "waiting"
+    x("UPDATE items SET stage=? WHERE id=?", (new, i))
+    log(it["tab"], it["title"], "Status changed", f"{LAB[old]} → {LAB[new]}", i)
+
+
 def on_complete(i):
     it = get(i)
     x("UPDATE items SET done_at=? WHERE id=?", (now(), i))
@@ -662,7 +673,7 @@ def calc_colw(tab, items):
     return out
 
 
-DUAL_WIDTHS = [0.02, 0.825, 0.02, 0.135]   # checkbox | the one-line row | count | action button
+DUAL_WIDTHS = [0.02, 0.795, 0.02, 0.165]   # checkbox | the one-line row | count | action button
 
 
 def dual_layout(widths_em):
@@ -827,10 +838,18 @@ def render_item(it, tab, ncount=None):
     unread = max(total_notes - (it["seen_notes"] or 0), 0)
     if done:
         c3.button("↩ Reopen", key=f"reo_{i}", on_click=on_reopen, args=(i,), use_container_width=True)
+    elif tab in DUAL:
+        # ONE click on the button flips the work between In progress and On hold (no need to open anything)
+        holding = eff_stage(it) == "waiting"
+        b1, b2 = c3.columns([0.74, 0.26], vertical_alignment="center")
+        b1.button("⏸ On hold" if holding else "⏳ In progress", key=f"{'hold' if holding else 'cmp'}_{i}",
+                  on_click=on_hold_toggle, args=(i,), use_container_width=True,
+                  help="Click to move this work to In progress" if holding else "Click to put this work On hold")
+        b2.button("✔", key=f"fin_{i}", on_click=on_complete, args=(i,), use_container_width=True,
+                  help="Work finished: move to Completed history")
     else:
-        c3.button({"waiting": "⏸ On hold", "progress": "⏳ In progress", "new": "🆕 New"}[eff_stage(it)] if tab in DUAL else "✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,),
-                  use_container_width=True,
-                  help="Click when this work is finished. It moves to Completed history" if tab in DUAL else "Mark this work as completed")
+        c3.button("✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,), use_container_width=True,
+                  help="Mark this work as completed")
     # one select box per task; the common buttons at the top act on the selected task
     if is_admin() and tab in DUAL and st.session_state.get(f"delmode_{tab}"):
         cs.checkbox("Delete", key=f"dsel_{i}", label_visibility="collapsed", help="Tick to delete this task")
@@ -1562,6 +1581,11 @@ else:
     [class*="st-key-cmp_"] button p{color:#fff;font-weight:600;font-size:.8rem;white-space:nowrap}
     [class*="st-key-cmp_"] button{padding:.2rem .45rem;min-height:2rem}
     [class*="st-key-cmp_"] button:hover{transform:translateY(-1px) scale(1.04);box-shadow:0 6px 16px rgba(5,150,105,.45)}
+    [class*="st-key-hold_"] button{background:linear-gradient(135deg,#fbbf24,#d97706);border:none;border-radius:999px;
+        box-shadow:0 3px 10px rgba(217,119,6,.35)}
+    [class*="st-key-hold_"] button p{color:#fff;font-weight:600;font-size:.8rem;white-space:nowrap}
+    [class*="st-key-hold_"] button{padding:.2rem .45rem;min-height:2rem}
+    [class*="st-key-fin_"] button{border-radius:999px;min-height:2rem;padding:.2rem 0;border:1px solid #059669;color:#059669}
     [class*="st-key-reo_"] button{border-radius:999px;border:1px dashed #9ca3af}
     </style>""", unsafe_allow_html=True)
     # only the selected section is loaded (st.tabs would load all of them on every click)
