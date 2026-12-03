@@ -334,6 +334,8 @@ def on_remove(i):
     if not is_admin():
         return
     it = get(i)
+    if st.session_state.get("sel_item") == i:
+        st.session_state["sel_item"] = None
     x("DELETE FROM notes WHERE item_id=?", (i,))
     x("DELETE FROM items WHERE id=?", (i,))
     log(it["tab"], it["title"], "Removed", "", i)
@@ -372,11 +374,45 @@ def on_msg_toggle(i):
         x("UPDATE items SET seen_notes=(SELECT COUNT(*) FROM notes WHERE item_id=?) WHERE id=?", (i, i))
 
 
+def on_select(i):
+    ss = st.session_state
+    ss["sel_item"] = i if ss.get(f"sel_{i}") else None
+
+
+def toggle_key(k):
+    st.session_state[k] = not st.session_state.get(k, False)
+
+
+def toolbar(tab, ncount):
+    """Common action bar at the top: Notes / Details / Delete for the selected task."""
+    ss = st.session_state
+    sel = ss.get("sel_item")
+    it = None
+    if sel:
+        r = q("SELECT * FROM items WHERE id=? AND tab=?", (sel, tab))
+        it = r[0] if r else None
+    with st.container(border=True):
+        cols = st.columns([0.46, 0.18, 0.18, 0.18] if is_admin() else [0.55, 0.22, 0.23], vertical_alignment="center")
+        if it:
+            cols[0].markdown("**Selected:** " + (f"{it['grp']} · " if it["grp"] else "") + it["title"])
+            unread = max(ncount.get(sel, 0) - (it["seen_notes"] or 0), 0)
+        else:
+            cols[0].caption("Tick the ☐ box on a task, then use the buttons here for that task.")
+            unread = 0
+        cols[1].button("💬 Notes" + (f" :green[**{unread}**]" if unread else ""), key="tb_msg", disabled=it is None,
+                       on_click=on_msg_toggle, args=(sel,), use_container_width=True)
+        cols[2].button("➕ Details", key="tb_det", disabled=it is None, help="Dates and assignee",
+                       on_click=toggle_key, args=(f"open_{sel}",), use_container_width=True)
+        if is_admin():
+            cols[3].button("➖ Delete", key="tb_del", disabled=it is None, help="Delete this task (admin only)",
+                           on_click=lambda k=f"cf_{sel}": st.session_state.update({k: True}), use_container_width=True)
+
+
 def render_item(it, tab, ncount=None):
     i = it["id"]
     done = bool(it["done_at"])
     late = (not done) and it["due"] and date.fromisoformat(it["due"]) < date.today()
-    c1, c2, c3, c4, c5, c6 = st.columns([0.05, 0.50, 0.17, 0.10, 0.09, 0.09], vertical_alignment="center")
+    c1, cs, c2, c3, c4 = st.columns([0.05, 0.05, 0.50, 0.22, 0.10], vertical_alignment="center")
     c1.checkbox("Done", value=done, key=f"done_{i}", label_visibility="collapsed",
                 on_change=on_done, args=(i, f"done_{i}"))
     label = (f"**{it['grp']}** · " if it["grp"] else "") + it["title"]
@@ -404,16 +440,17 @@ def render_item(it, tab, ncount=None):
         c3.selectbox("Status", sts, index=sts.index(it["status"]) if it["status"] in sts else 0,
                      format_func=LAB.get, key=f"st_{i}", label_visibility="collapsed",
                      on_change=on_status, args=(i, f"st_{i}"))
-    c4.button("💬" + (f" :green[**{unread}**]" if unread else ""), key=f"mg_{i}",
-              help="Notes", on_click=on_msg_toggle, args=(i,))
+    # one select box per task; the common buttons at the top act on the selected task
+    st.session_state[f"sel_{i}"] = (st.session_state.get("sel_item") == i)
+    cs.checkbox("Select", key=f"sel_{i}", label_visibility="collapsed",
+                help="Select this task, then use the buttons at the top", on_change=on_select, args=(i,))
+    if unread:
+        c4.markdown(f"💬 :green[**{unread}**]")
+    elif total_notes:
+        c4.caption(f"💬 {total_notes}")
     okey = f"open_{i}"
     is_open = st.session_state.get(okey, False)
-    c5.button("🔼" if is_open else "➕", key=f"tg_{i}",
-              help="Dates and assignee", on_click=lambda k=okey: st.session_state.update({k: not st.session_state.get(k, False)}))
     ckey = f"cf_{i}"
-    if is_admin():
-        c6.button("➖", key=f"rmq_{i}", help="Delete this task (admin only)",
-                  on_click=lambda k=ckey: st.session_state.update({k: True}))
     if is_admin() and st.session_state.get(ckey):
         w1, w2, w3 = st.columns([0.6, 0.2, 0.2], vertical_alignment="center")
         w1.warning("Indha task-a delete pannanuma?")
@@ -710,6 +747,7 @@ def tab_view(tab, search):
         hist = [r for r in hist if s in f"{r['grp']} {r['title']}".lower()]
 
     nc = {r["item_id"]: r["n"] for r in q("SELECT item_id, COUNT(*) n FROM notes GROUP BY item_id")}
+    toolbar(tab, nc)
     st.subheader(cfg["nav"])
     present = sorted({r["status"] for r in rows}, key=lambda z: cfg["statuses"].index(z) if z in cfg["statuses"] else 99)
     if tab == "mf":
