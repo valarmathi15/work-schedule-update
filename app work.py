@@ -653,13 +653,14 @@ def dual_cells(it, tab):
     return cells
 
 
+COLMIN = {}   # per tab: the longest single word of each flexible column, so a word is never split
 FIXED_KEYS = ("id", "amount", "priority", "due", "poc", "status")
 
 
 def em_w(key, n):
     """Width (in em) for n characters of bold text; Due carries an emoji so it gets a little more."""
     if key in FIXED_KEYS:          # short columns keep their full width, so text never runs into the next column
-        return n * 0.62 + 1.0 + (1.6 if key == "due" else 0)
+        return n * 0.56 + 0.8 + (1.4 if key == "due" else 0)
     return n * 0.5 + 0.8
 
 
@@ -668,22 +669,26 @@ def calc_colw(tab, items):
     if not items:
         return None
     all_cells = [dual_cells(it, tab) for it in items]
-    out = []
+    out, mins = [], []
     for k in range(len(all_cells[0])):
         key = all_cells[0][k]["key"]
+        lw = max((len(w) for c in all_cells for w in c[k]["text"].split()), default=0)
+        mins.append(0 if key in FIXED_KEYS else min(lw, 30) * 0.58 + 0.9)
         longest = max(len(c[k]["text"]) for c in all_cells)
         if key == "update":
             longest = max(longest, 22)
         out.append(em_w(key, min(DUAL_CAP[key], max(longest, 4))))
+    COLMIN[tab] = mins
     return out
 
 
 DUAL_WIDTHS = [0.02, 0.795, 0.02, 0.165]   # checkbox | the one-line row | count | action button
 
 
-def dual_layout(widths_em, keys):
+def dual_layout(widths_em, keys, mins=None):
     """Grid columns + font size shared by the header row and every work row, so they line up exactly."""
-    tracks = [f"{w:.1f}em" if k in FIXED_KEYS else f"minmax(0,{w:.1f}fr)" for w, k in zip(widths_em, keys)]
+    mins = mins if mins and len(mins) == len(widths_em) else [0] * len(widths_em)
+    tracks = [f"{w:.1f}em" if k in FIXED_KEYS else f"minmax({m:.1f}em,{w:.1f}fr)" for w, k, m in zip(widths_em, keys, mins)]
     gaps = (len(widths_em) - 1) * 8
     fs = f"font-size:.8rem;font-size:clamp(.74rem,calc((100cqw - {gaps}px) / {sum(widths_em) * 1.06:.1f}),.88rem)"
     return " ".join(tracks), fs
@@ -726,7 +731,7 @@ def render_dual_header(tab, all_items):
     widths_em = COLW.get(tab)
     if not widths_em or len(widths_em) != len(cells):
         widths_em = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 22 if c["key"] == "update" else 4))) for c in cells]
-    cols_css, fs = dual_layout(widths_em, [c["key"] for c in cells])
+    cols_css, fs = dual_layout(widths_em, [c["key"] for c in cells], COLMIN.get(tab) if COLW.get(tab) else None)
     kn = f"dhdr_{tab}"
     # the header columns use EXACTLY the same grid as the rows, so titles sit right above the data
     st.markdown(
@@ -775,7 +780,7 @@ def render_item(it, tab, ncount=None):
         if not widths_ch or len(widths_ch) != len(cells):
             widths_ch = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 22 if c["key"] == "update" else 4))) for c in cells]
         CELL = "font-weight:600;line-height:1.35;white-space:nowrap"
-        CELL_WRAP = "font-weight:600;line-height:1.35;white-space:normal;overflow-wrap:break-word"
+        CELL_WRAP = "font-weight:600;line-height:1.35;white-space:normal;overflow-wrap:normal;word-break:normal"
         deco = "text-decoration:line-through;opacity:.6;" if done else ""
         out = ""
         for c in cells:
@@ -798,7 +803,7 @@ def render_item(it, tab, ncount=None):
             else:
                 style = CELL + (f";color:{c['color']}" if c.get("color") else "")
             out += (f"<div style='min-width:0'><div style='{style}' title='{html.escape(c['tip'] or c['text'])}'>{inner}</div></div>")
-        cols_css, fs = dual_layout(widths_ch, [c["key"] for c in cells])
+        cols_css, fs = dual_layout(widths_ch, [c["key"] for c in cells], COLMIN.get(tab) if COLW.get(tab) else None)
         c2.markdown(f"<div style='container-type:inline-size;width:100%'><div style='display:grid;"
                     f"grid-template-columns:{cols_css};column-gap:.5rem;align-items:center;{fs};{deco}'>{out}</div></div>",
                     unsafe_allow_html=True)
