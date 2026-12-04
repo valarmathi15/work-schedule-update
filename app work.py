@@ -749,7 +749,7 @@ def calc_colw(tab, items):
     return out
 
 
-DUAL_WIDTHS = [0.02, 0.84, 0.02, 0.12]   # checkbox | the one-line row | count | action button
+DUAL_WIDTHS = [0.02, 0.81, 0.02, 0.15]   # checkbox | the one-line row | count | action button
 
 
 def dual_layout(widths_em, keys, mins=None):
@@ -936,7 +936,12 @@ def render_item(it, tab, ncount=None):
     elif tab in DUAL:
         # the ✔ Complete button is hidden until this work is ticked (selected); nobody sees it before that
         if st.session_state.get("sel_item") == i and not st.session_state.get(f"delmode_{tab}"):
-            b1, b2 = c3.columns(2, vertical_alignment="center")
+            if is_admin():
+                b0, b1, b2 = c3.columns(3, vertical_alignment="center")
+                b0.button("💬", key=f"rowmsg_{i}", on_click=on_msg_toggle, args=(i,), use_container_width=True,
+                          help="Notes for this work")
+            else:
+                b1, b2 = c3.columns(2, vertical_alignment="center")
             with b1.popover("🔄", help="Status / step update", use_container_width=True):
                 row_step_box(i, it)
             b2.button("✔", key=f"fin_{i}", on_click=on_complete, args=(i,), use_container_width=True,
@@ -959,7 +964,9 @@ def render_item(it, tab, ncount=None):
     if st.session_state.get("sel_item") == i and not done and ncount is not None and tab not in DUAL and not st.session_state.get(f"delmode_{tab}"):
         toolbar(tab, ncount, it)
     okey = f"open_{i}"
-    is_open = st.session_state.get(okey, False)
+    is_open = (st.session_state.get(okey, False) and (is_admin() or tab not in DUAL)) or (
+        tab in DUAL and is_admin() and not done and st.session_state.get("sel_item") == i
+        and not st.session_state.get(f"delmode_{tab}"))
     ckey = f"cf_{i}"
     if is_admin() and st.session_state.get(ckey):
         w1, w2, w3 = st.columns([0.6, 0.2, 0.2], vertical_alignment="center")
@@ -1342,8 +1349,6 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
             hist = []
         if any(st.session_state.get(f"hf_{tab}_{k}") for k in HF_KEYS[tab]):
             tcol.button("✖ Clear filters", key=f"hfclr_{tab}", on_click=clear_hfilters, args=(tab,))
-        if act_slots:
-            top_actions(tab, nc, act_slots)
     else:  # status "tabs": every status is always listed, with how many works are in it
         opts = ["all"] + cfg["statuses"]
         saved = st.session_state.get(f"flt_{tab}_v", "all")
@@ -1708,8 +1713,8 @@ else:
     cur_tab = next((t for t, c in CFG.items() if c["nav"] == st.session_state.get("section")), None)
     if cur_tab in DUAL:
         if is_admin():
-            nav_c, slot, dslot, a1, a2 = st.columns([0.54, 0.16, 0.07, 0.08, 0.08], vertical_alignment="center")
-            a3 = None
+            nav_c, slot, dslot = st.columns([0.70, 0.19, 0.08], vertical_alignment="center")
+            a1 = a2 = a3 = None
         else:
             nav_c, slot = st.columns([0.80, 0.20], vertical_alignment="center")
             dslot = a1 = a2 = a3 = None
