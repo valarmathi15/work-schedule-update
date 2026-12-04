@@ -1731,14 +1731,15 @@ else:
         box-shadow:0 3px 10px rgba(217,119,6,.35)}
     [class*="st-key-hold_"] button p{color:#fff;font-weight:600;font-size:.8rem;white-space:nowrap}
     [class*="st-key-hold_"] button{padding:.2rem .45rem;min-height:2rem}
-    [class*="st-key-det_"]{margin:-.5rem 0 0 0;padding:0}
-    [class*="st-key-det_"] [data-testid="stVerticalBlock"],[class*="st-key-det_"] [data-testid="stHorizontalBlock"]{gap:.4rem!important}
-    [class*="st-key-det_"] [data-testid="stWidgetLabel"]{min-height:0!important;height:.9rem!important;margin:0!important;padding:0!important}
-    [class*="st-key-det_"] label p{font-size:.66rem!important;line-height:.9rem!important;opacity:.65;margin:0!important}
-    [class*="st-key-det_"] [data-baseweb="input"],[class*="st-key-det_"] [data-baseweb="select"]>div{min-height:1.6rem!important;height:1.6rem!important;font-size:.76rem!important}
-    [class*="st-key-det_"] input{padding:0 .4rem!important;font-size:.76rem!important;height:1.5rem!important}
-    [class*="st-key-det_"] [data-baseweb="select"] div{font-size:.76rem!important}
-    [class*="st-key-det_"] svg{width:.9rem;height:.9rem}
+    [class*="st-key-det_"]{margin:0;padding:.15rem 0 .1rem 0;zoom:.72;max-width:44rem}
+    [class*="st-key-det_"] [data-testid="stVerticalBlock"],[class*="st-key-det_"] [data-testid="stHorizontalBlock"]{gap:.3rem!important}
+    [class*="st-key-det_"] [data-testid="stWidgetLabel"]{min-height:0!important;margin:0!important;padding:0!important}
+    [class*="st-key-det_"] label p{opacity:.65;margin:0!important;line-height:1.1!important}
+    [class*="st-key-det_"] [data-baseweb],[class*="st-key-det_"] [data-baseweb="base-input"],
+    [class*="st-key-det_"] [data-baseweb="select"]>div{min-height:2rem!important}
+    [class*="st-key-det_"] [data-baseweb="input"],[class*="st-key-det_"] [data-baseweb="base-input"],
+    [class*="st-key-det_"] [data-baseweb="select"]>div{height:2rem!important}
+    [class*="st-key-det_"] input{padding-top:0!important;padding-bottom:0!important;height:1.9rem!important}
     [class*="st-key-fin_"] button{border-radius:999px;min-height:2rem;padding:.2rem 0;border:1px solid #059669;color:#059669}
     [class*="st-key-reo_"] button{border-radius:999px;border:1px dashed #9ca3af}
     </style>""", unsafe_allow_html=True)
