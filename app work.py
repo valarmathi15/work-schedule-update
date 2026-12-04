@@ -925,8 +925,10 @@ def render_item(it, tab, ncount=None):
     if done:
         c3.button("↩ Reopen", key=f"reo_{i}", on_click=on_reopen, args=(i,), use_container_width=True)
     elif tab in DUAL:
-        c3.button("✔", key=f"fin_{i}", on_click=on_complete, args=(i,), use_container_width=True,
-                  help="Work finished: move to Completed history")
+        # the ✔ Complete button is hidden until this work is ticked (selected); nobody sees it before that
+        if st.session_state.get("sel_item") == i and not st.session_state.get(f"delmode_{tab}"):
+            c3.button("✔", key=f"fin_{i}", on_click=on_complete, args=(i,), use_container_width=True,
+                      help="Work finished: move to Completed history")
     else:
         c3.button("✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,), use_container_width=True,
                   help="Mark this work as completed")
