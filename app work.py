@@ -324,14 +324,12 @@ def on_step_save(i):
     is_mf = it["tab"] in DUAL
     new = ss.get(f"tbst_{i}", it["status"])
     old_stage = it["stage"] or "new"
-    new_stage = ss.get(f"tbstg_{i}", old_stage) if is_mf else it["stage"]
+    new_stage = it["stage"]
     step = ss.get(f"tbstep_{i}", "").strip()
-    if (new_stage if is_mf else new) in ("progress", "waiting") and not step:
+    if not is_mf and new in ("progress", "waiting") and not step:
         ss["step_err"] = i
         return
     ss.pop("step_err", None)
-    if is_mf and new_stage == "new" and step:
-        new_stage = "progress"
     old_step = it["step"] or ""
     step_at = now() if (step and step != old_step) else it["step_at"]
     x("UPDATE items SET status=?, stage=?, step=?, step_at=? WHERE id=?",
@@ -579,9 +577,6 @@ def top_actions(tab, ncount, slots):
             sts = CFG[tab]["statuses"]
             st.radio("Priority", sts, index=sts.index(it["status"]) if it["status"] in sts else 0,
                      format_func=LAB.get, key=f"tbst_{sel}", horizontal=True)
-            cur_stage = it["stage"] if it["stage"] in MF_STAGES else "new"
-            st.radio("Status", MF_STAGES, index=MF_STAGES.index(cur_stage), format_func=LAB.get,
-                     key=f"tbstg_{sel}", horizontal=True)
             kst = f"tbstep_{sel}"
             if kst not in ss:
                 ss[kst] = it["step"] or ""
@@ -589,7 +584,7 @@ def top_actions(tab, ncount, slots):
                           placeholder="e.g. Called client, waiting for documents")
             st.button("💾 Save", key=f"tbsave_{sel}", type="primary", on_click=on_step_save, args=(sel,))
             if ss.get("step_err") == sel:
-                st.error("In progress / Waiting-ku step type pannunga.")
+                st.error("Step type pannunga.")
 
 
 def eff_stage(it):
@@ -676,14 +671,15 @@ def dual_cells(it, tab):
     cells.append(C("poc", "POC", it["owner"] or "", "Point of contact: who is doing this work"))
     sg = eff_stage(it)
     step = it["step"] or ""
-    sc = {"new": "#2563eb", "progress": "#7c3aed", "waiting": "#dc2626"}[sg]
+    is_new = bool(it["added"]) and it["added"] == today_d.isoformat()
+    stat_lbl, sc = ("Completed", "#16a34a") if done else (("New", "#2563eb") if is_new else ("Existing", "#6b7280"))
     tip = (step + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] and step else "")) or LAB[sg]
-    st_cell = C("status", "Status", "● " + LAB[sg], LAB[sg], sc, LAB[sg])
+    st_cell = C("status", "Status", "● " + stat_lbl, stat_lbl, sc, stat_lbl)
     fresh = ""
     if step and it["step_at"]:
         sd = datetime.fromisoformat(it["step_at"]).date()
         fresh = "today" if sd == today_d else "old:" + sd.strftime("%d %b")
-    st_cell.update(stage=LAB[sg], step=step)
+    st_cell.update(stage=stat_lbl, step=step)
     cells.append(st_cell)
     if fresh == "today":
         u_tag, u_col, u_fv = "🟢 Updated today", "#15803d", "Updated today"
@@ -728,7 +724,7 @@ def calc_colw(tab, items):
     return out
 
 
-DUAL_WIDTHS = [0.02, 0.795, 0.02, 0.165]   # checkbox | the one-line row | count | action button
+DUAL_WIDTHS = [0.02, 0.87, 0.02, 0.09]   # checkbox | the one-line row | count | action button
 
 
 def dual_layout(widths_em, keys, mins=None):
@@ -745,7 +741,7 @@ HF_KEYS = {"mf": ["client", "id", "fund", "amount", "reason", "priority", "due",
 HF_ORDER = {"priority": ["Priority 1", "Priority 2", "Priority 3"],
             "due": ["Overdue", "Past due", "Due today", "On track", "No due date", "Completed"],
             "days": ["0-2 days", "3-7 days", "8+ days"],
-            "status": ["New", "In progress", "On hold"],
+            "status": ["New", "Existing", "Completed"],
             "update": ["Updated today", "Old update"]}
 
 
@@ -915,13 +911,7 @@ def render_item(it, tab, ncount=None):
     if done:
         c3.button("↩ Reopen", key=f"reo_{i}", on_click=on_reopen, args=(i,), use_container_width=True)
     elif tab in DUAL:
-        # ONE click on the button flips the work between In progress and On hold (no need to open anything)
-        holding = eff_stage(it) == "waiting"
-        b1, b2 = c3.columns([0.74, 0.26], vertical_alignment="center")
-        b1.button("⏸ On hold" if holding else "⏳ In progress", key=f"{'hold' if holding else 'cmp'}_{i}",
-                  on_click=on_hold_toggle, args=(i,), use_container_width=True,
-                  help="Click to move this work to In progress" if holding else "Click to put this work On hold")
-        b2.button("✔", key=f"fin_{i}", on_click=on_complete, args=(i,), use_container_width=True,
+        c3.button("✔", key=f"fin_{i}", on_click=on_complete, args=(i,), use_container_width=True,
                   help="Work finished: move to Completed history")
     else:
         c3.button("✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,), use_container_width=True,
