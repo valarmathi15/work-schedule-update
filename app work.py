@@ -524,7 +524,8 @@ def toolbar(tab, ncount, item=None):
         r = q("SELECT * FROM items WHERE id=? AND tab=?", (sel, tab))
         it = r[0] if r else None
     with st.container(border=True):
-        cols = st.columns([0.30, 0.17, 0.17, 0.17, 0.19] if is_admin() else [0.40, 0.20, 0.20, 0.20],
+        with_del = is_admin() and tab not in DUAL      # Follow-ups / Mutual funds: delete is the ➖ on top
+        cols = st.columns([0.30, 0.17, 0.17, 0.17, 0.19] if with_del else [0.40, 0.20, 0.20, 0.20],
                           vertical_alignment="center")
         if it:
             cols[0].markdown("**✔ Selected** · actions for this task")
@@ -555,7 +556,7 @@ def toolbar(tab, ncount, item=None):
                 st.button("💾 Save", key=f"tbsave_{sel}", type="primary", on_click=on_step_save, args=(sel,))
                 if ss.get("step_err") == sel:
                     st.error("In progress / Waiting-ku step type pannunga.")
-        if is_admin():
+        if with_del:
             cols[4].button("➖ Delete", key="tb_del", disabled=it is None, help="Delete this task (admin only)",
                            on_click=lambda k=f"cf_{sel}": st.session_state.update({k: True}), use_container_width=True)
 
@@ -871,7 +872,7 @@ def render_item(it, tab, ncount=None):
         c4.markdown(f"💬 :green[**{unread}**]")
     elif total_notes:
         c4.caption(f"💬 {total_notes}")
-    if st.session_state.get("sel_item") == i and not done and ncount is not None and not st.session_state.get(f"delmode_{tab}"):
+    if st.session_state.get("sel_item") == i and not done and ncount is not None and tab not in DUAL and not st.session_state.get(f"delmode_{tab}"):
         toolbar(tab, ncount, it)
     okey = f"open_{i}"
     is_open = st.session_state.get(okey, False)
@@ -1247,6 +1248,8 @@ def tab_view(tab, search, top_slot=None, del_slot=None):
         show_hist_only = t1.toggle(f"Completed history ({len(hist)})", key=f"hist_{tab}")
         if any(st.session_state.get(f"hf_{tab}_{k}") for k in HF_KEYS[tab]):
             t2.button("✖ Clear filters", key=f"hfclr_{tab}", on_click=clear_hfilters, args=(tab,))
+        if not st.session_state.get(f"delmode_{tab}") and not show_hist_only:
+            toolbar(tab, nc)          # common Notes / Details / Status bar on top: tick a task, use it here
     else:  # status "tabs": every status is always listed, with how many works are in it
         opts = ["all"] + cfg["statuses"]
         saved = st.session_state.get(f"flt_{tab}_v", "all")
