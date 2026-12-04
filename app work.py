@@ -619,7 +619,7 @@ def split_client_id(grp):
 
 COLW = {}  # per tab: column widths (in characters) so every row lines up
 DUAL_CAP = {"client": 60, "id": 14, "fund": 60, "amount": 10, "task": 60, "reason": 60,
-            "priority": 10, "due": 21, "poc": 24, "days": 9, "status": 20, "update": 36}   # nothing is cut with "..."
+            "priority": 10, "due": 21, "poc": 24, "days": 9, "status": 20, "update": 36, "old": 40}   # nothing is cut with "..."
 DUAL_MIN = {"client": 8, "task": 12, "fund": 14, "reason": 12}   # characters   # only these may shrink (with ...), Status never does
 
 
@@ -691,18 +691,18 @@ def dual_cells(it, tab):
         fresh = "today" if sd == today_d else "old:" + sd.strftime("%d %b")
     st_cell.update(stage=stat_lbl, step=step)
     cells.append(st_cell)
-    if fresh == "today":
-        u_tag, u_col, u_fv = "🟢 Updated today", "#15803d", "Updated today"
-    elif fresh:
-        u_tag, u_col, u_fv = "⚪ Old update · " + fresh[4:], "#6b7280", "Old update"
-    else:
-        u_tag, u_col, u_fv = "", "#6b7280", ""
-    u_cell = C("update", "Update", step, (step + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] else "")) if step else "",
-               "", u_fv)
-    hist = STEP_HIST.get(it["id"], [])
-    prev = hist[1:4] if (hist and hist[0][1] == step) else hist[:3]
-    u_cell.update(tag=u_tag, tag_col=u_col, prev=prev)
+    # TODAY update = the step typed today; OLD updates = every earlier step with the day it was written
+    today_step = step if fresh == "today" else ""
+    u_cell = C("update", "Today update", today_step, "", "", "Updated today" if today_step else "Not updated today")
     cells.append(u_cell)
+    hist = list(STEP_HIST.get(it["id"], []))
+    if step and it["step_at"] and not any(h[1] == step for h in hist[:1]):
+        hist.insert(0, (it["step_at"], step))                  # a step saved before history was recorded
+    olds = [(ts, tx) for ts, tx in hist if datetime.fromisoformat(ts).date() != today_d][:3]
+    o_txt = (datetime.fromisoformat(olds[0][0]).strftime("%d %b") + ": " + olds[0][1]) if olds else ""
+    o_cell = C("old", "Old updates", o_txt, "", "", "")
+    o_cell.update(olds=olds)
+    cells.append(o_cell)
     return cells
 
 
@@ -730,7 +730,7 @@ def calc_colw(tab, items):
         mins.append(0 if key in FIXED_KEYS else min(lw, 30) * 0.58 + 0.9)
         longest = max(len(c[k]["text"]) for c in all_cells)
         if key == "update":
-            longest = max(longest, 22)
+            longest = max(longest, 16)
         out.append(em_w(key, min(DUAL_CAP[key], max(longest, 4))))
     COLMIN[tab] = mins
     return out
@@ -754,7 +754,7 @@ HF_ORDER = {"priority": ["Priority 1", "Priority 2", "Priority 3"],
             "due": ["Overdue", "Past due", "Due today", "On track", "No due date", "Completed"],
             "days": ["0-2 days", "3-7 days", "8+ days"],
             "status": ["New", "Existing", "Completed"],
-            "update": ["Updated today", "Old update"]}
+            "update": ["Updated today", "Not updated today"]}
 
 
 def hf_vals(it, tab):
@@ -863,18 +863,12 @@ def render_item(it, tab, ncount=None):
                 inner = f"<span style='color:{c['color']};font-weight:800'>● {html.escape(c['stage'])}</span>"
                 style = CELL_WRAP
             elif c["key"] == "update":
-                inner = ""
-                if c["text"]:
-                    bg = "#dcfce7" if c["fv"] == "Updated today" else "#f3f4f6"
-                    inner = (f"<div style='font-weight:600'>{html.escape(c['text'])}</div>"
-                             f"<span style='background:{bg};color:{c['tag_col']};border-radius:10px;padding:1px 8px;"
-                             f"font-size:.8em;font-weight:700;white-space:nowrap'>{html.escape(c['tag'])}</span>")
-                    for pts, ptxt in c.get("prev", []):      # earlier updates stay visible with their day
-                        pd_ = datetime.fromisoformat(pts).strftime("%d %b")
-                        inner += (f"<div style='font-size:.8em;font-weight:500;opacity:.65;margin-top:2px'>"
-                                  f"↳ {pd_}: {html.escape(ptxt)}</div>")
-                else:
-                    inner = "—"
+                inner = (f"<div style='font-weight:700;color:#15803d'>{html.escape(c['text'])}</div>" if c["text"] else "—")
+                style = CELL_WRAP
+            elif c["key"] == "old":
+                inner = ("".join(f"<div style='font-weight:500;color:#6b7280;margin-bottom:2px'>"
+                                 f"<b>{datetime.fromisoformat(ts).strftime('%d %b')}</b> · {html.escape(tx)}</div>"
+                                 for ts, tx in c.get("olds", [])) or "—")
                 style = CELL_WRAP
             elif c["key"] in ("client", "task", "fund", "reason"):
                 style = CELL_WRAP + (f";color:{c['color']}" if c.get("color") else "")
