@@ -1290,32 +1290,41 @@ def overview():
     m[4].metric("Mutual fund items open", open_n("mf"))
     m[5].metric("Avg days to finish", f"{avg:.1f}" if avg is not None else "–")
 
-    left, right = st.columns([1.2, 1])
-    with left:
-        st.subheader("Due today and overdue")
-        due = q("SELECT * FROM items WHERE owner=? AND done_at IS NULL AND due IS NOT NULL AND due<=? ORDER BY due", (emp(), today.isoformat()))
-        if due:
-            for r in due:
+    st.subheader("Due today and overdue")
+    due = q("SELECT * FROM items WHERE owner=? AND done_at IS NULL AND due IS NOT NULL AND due<=? ORDER BY due, id", (emp(), today.isoformat()))
+    if not due:
+        st.caption("Nothing due. Set a due date on a task and it shows up here.")
+    else:
+        E = html.escape
+        rows_html = ""
+        for r in due:
+            if r["tab"] in DUAL:
+                cc = {c["key"]: c for c in dual_cells(r, r["tab"])}
+                g = lambda k: cc[k]["text"] if k in cc else ""
+                col = lambda k: cc[k]["color"] if k in cc else ""
+                vals = dict(client=g("client"), id=g("id"), what=g("fund") or g("task"), amount=g("amount"),
+                            reason=g("reason"), priority=g("priority"), due=g("due"), status=g("status"))
+                cols = dict(priority=col("priority"), due=col("due"), status=col("status"))
+            else:                                   # Work plan / Execution rows
                 late = date.fromisoformat(r["due"]) < today
-                st.markdown(f"{'🔴 **Overdue**' if late else '🟢 **Today**'} · {r['title']}  \n"
-                            f"<span style='color:gray;font-size:13px'>{CFG[r['tab']]['nav']}"
-                            f"{' · ' + r['grp'] if r['grp'] else ''}"
-                            f"{' · was due ' + fmt_d(r['due']) if late else ''}</span>", unsafe_allow_html=True)
-        else:
-            st.caption("Nothing due. Set a due date on a task and it shows up here.")
-    with right:
-        st.subheader("Daily checklist")
-        items = q("SELECT * FROM daily WHERE owner=? ORDER BY id", (emp(),))
-        ticked = {r["daily_id"] for r in q("SELECT daily_id FROM daily_log WHERE day=?", (today.isoformat(),))}
-        if items:
-            st.progress(len([d for d in items if d["id"] in ticked]) / len(items),
-                        text=f"{len([d for d in items if d['id'] in ticked])} of {len(items)} done today")
-        for d in items:
-            a, b = st.columns([0.85, 0.15], vertical_alignment="center")
-            a.checkbox(d["title"], value=d["id"] in ticked, key=f"dl_{d['id']}",
-                       on_change=on_daily_tick, args=(d["id"], f"dl_{d['id']}", d["title"]))
-            b.button("✕", key=f"dr_{d['id']}", on_click=on_daily_remove, args=(d["id"], d["title"]), help="Remove")
-        st.text_input("Add a daily routine item", key="daily_new", on_change=on_daily_add, args=("daily_new",))
+                vals = dict(client=r["grp"] or "", id="", what=r["title"], amount="", reason="",
+                            priority="", status="", due=(f"🔴 Overdue {date.fromisoformat(r['due']).strftime('%d %b')}" if late else "🟡 Due today"))
+                cols = dict(due="#dc2626" if late else "#b45309")
+            sec = CFG[r["tab"]]["nav"]
+            def td(k, bold=False):
+                c = cols.get(k, "")
+                st_ = ("font-weight:700;" if (bold or c) else "") + (f"color:{c};" if c else "")
+                return f"<td style='{st_}'>{E(vals[k])}</td>"
+            rows_html += ("<tr>" + f"<td style='color:#6b7280'>{E(sec)}</td>" + td("client", True) + td("id")
+                          + td("what") + td("amount") + td("reason") + td("priority") + td("due") + td("status") + "</tr>")
+        st.markdown(
+            "<style>.ovt{width:100%;border-collapse:collapse;font-size:.85rem}"
+            ".ovt th{text-align:left;font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:#6b7280;"
+            "padding:6px 10px;border-bottom:1px solid #d1d5db}"
+            ".ovt td{padding:9px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;overflow-wrap:anywhere}"
+            ".ovw{overflow-x:auto}</style><div class='ovw'><table class='ovt'><tr>"
+            + "".join(f"<th>{h}</th>" for h in ["Section", "Client", "ID", "Task / Fund", "Amount", "Reason", "Priority", "Due", "Status"])
+            + "</tr>" + rows_html + "</table></div>", unsafe_allow_html=True)
 
     st.subheader("Project progress")
     prog = q("""SELECT grp, COUNT(*) total, SUM(CASE WHEN done_at IS NOT NULL THEN 1 ELSE 0 END) done FROM items
