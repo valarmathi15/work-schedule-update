@@ -432,6 +432,14 @@ def _clear_picked():
         del ss[k]
 
 
+def on_close_all():
+    """One click closes every opened work (details, notes, step box) and un-ticks the selected work."""
+    ss = st.session_state
+    for k in [k for k in ss.keys() if k.startswith(("open_", "mopen_", "sel_"))]:
+        ss[k] = None if k == "sel_item" else False
+    ss["sel_item"] = None
+
+
 def on_del_mode(tab):
     ss = st.session_state
     ss[f"delmode_{tab}"] = not ss.get(f"delmode_{tab}", False)
@@ -1360,8 +1368,13 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
             hist = []
         else:
             hist = []
+        any_open = bool(st.session_state.get("sel_item")) or any(
+            v for k, v in st.session_state.items() if k.startswith(("open_", "mopen_")))
+        cf_c, cl_c, _sp2 = tcol.columns([0.2, 0.2, 0.6])
         if any(st.session_state.get(f"hf_{tab}_{k}") for k in HF_KEYS[tab]):
-            tcol.button("✖ Clear filters", key=f"hfclr_{tab}", on_click=clear_hfilters, args=(tab,))
+            cf_c.button("✖ Clear filters", key=f"hfclr_{tab}", on_click=clear_hfilters, args=(tab,))
+        if any_open:                                  # one common button closes everything that is open
+            cl_c.button("✖ Close all", key=f"closeall_{tab}", on_click=on_close_all)
     else:  # status "tabs": every status is always listed, with how many works are in it
         opts = ["all"] + cfg["statuses"]
         saved = st.session_state.get(f"flt_{tab}_v", "all")
@@ -1718,11 +1731,14 @@ else:
         box-shadow:0 3px 10px rgba(217,119,6,.35)}
     [class*="st-key-hold_"] button p{color:#fff;font-weight:600;font-size:.8rem;white-space:nowrap}
     [class*="st-key-hold_"] button{padding:.2rem .45rem;min-height:2rem}
-    [class*="st-key-det_"]{margin:-.3rem 0 .2rem 0}
-    [class*="st-key-det_"] label p{font-size:.7rem!important;opacity:.7;margin-bottom:0!important}
-    [class*="st-key-det_"] [data-baseweb="input"],[class*="st-key-det_"] [data-baseweb="select"]>div{min-height:1.9rem!important;font-size:.8rem!important}
-    [class*="st-key-det_"] input{padding:.15rem .5rem!important;font-size:.8rem!important}
-    [class*="st-key-det_"] [data-testid="stVerticalBlock"]{gap:.2rem}
+    [class*="st-key-det_"]{margin:-.5rem 0 0 0;padding:0}
+    [class*="st-key-det_"] [data-testid="stVerticalBlock"],[class*="st-key-det_"] [data-testid="stHorizontalBlock"]{gap:.4rem!important}
+    [class*="st-key-det_"] [data-testid="stWidgetLabel"]{min-height:0!important;height:.9rem!important;margin:0!important;padding:0!important}
+    [class*="st-key-det_"] label p{font-size:.66rem!important;line-height:.9rem!important;opacity:.65;margin:0!important}
+    [class*="st-key-det_"] [data-baseweb="input"],[class*="st-key-det_"] [data-baseweb="select"]>div{min-height:1.6rem!important;height:1.6rem!important;font-size:.76rem!important}
+    [class*="st-key-det_"] input{padding:0 .4rem!important;font-size:.76rem!important;height:1.5rem!important}
+    [class*="st-key-det_"] [data-baseweb="select"] div{font-size:.76rem!important}
+    [class*="st-key-det_"] svg{width:.9rem;height:.9rem}
     [class*="st-key-fin_"] button{border-radius:999px;min-height:2rem;padding:.2rem 0;border:1px solid #059669;color:#059669}
     [class*="st-key-reo_"] button{border-radius:999px;border:1px dashed #9ca3af}
     </style>""", unsafe_allow_html=True)
