@@ -623,6 +623,9 @@ DUAL_CAP = {"client": 60, "id": 14, "fund": 60, "amount": 10, "task": 60, "reaso
 DUAL_MIN = {"client": 8, "task": 12, "fund": 14, "reason": 12}   # characters   # only these may shrink (with ...), Status never does
 
 
+STEP_HIST = {}   # item id -> [(timestamp, step text), ...] newest first, loaded once per screen
+
+
 def dual_cells(it, tab):
     """The cells of one Follow-up / Mutual fund row, in order: key, label, plain text, tooltip, colour."""
     done = bool(it["done_at"])
@@ -696,7 +699,9 @@ def dual_cells(it, tab):
         u_tag, u_col, u_fv = "", "#6b7280", ""
     u_cell = C("update", "Update", step, (step + (f" ({fmt_dt(it['step_at'])})" if it["step_at"] else "")) if step else "",
                "", u_fv)
-    u_cell.update(tag=u_tag, tag_col=u_col)
+    hist = STEP_HIST.get(it["id"], [])
+    prev = hist[1:4] if (hist and hist[0][1] == step) else hist[:3]
+    u_cell.update(tag=u_tag, tag_col=u_col, prev=prev)
     cells.append(u_cell)
     return cells
 
@@ -864,6 +869,10 @@ def render_item(it, tab, ncount=None):
                     inner = (f"<div style='font-weight:600'>{html.escape(c['text'])}</div>"
                              f"<span style='background:{bg};color:{c['tag_col']};border-radius:10px;padding:1px 8px;"
                              f"font-size:.8em;font-weight:700;white-space:nowrap'>{html.escape(c['tag'])}</span>")
+                    for pts, ptxt in c.get("prev", []):      # earlier updates stay visible with their day
+                        pd_ = datetime.fromisoformat(pts).strftime("%d %b")
+                        inner += (f"<div style='font-size:.8em;font-weight:500;opacity:.65;margin-top:2px'>"
+                                  f"↳ {pd_}: {html.escape(ptxt)}</div>")
                 else:
                     inner = "—"
                 style = CELL_WRAP
@@ -1290,6 +1299,10 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
                 w2.button("Yes, delete", key=f"delyes_{tab}", type="primary", on_click=on_bulk_delete, args=(tab,))
                 w3.button("No", key=f"delno_{tab}", on_click=lambda t=tab: st.session_state.pop(f"delconf_{t}", None))
 
+    STEP_HIST.clear()
+    if tab in DUAL:
+        for h in q("SELECT item_id, ts, detail FROM log WHERE tab=? AND action='Step updated' ORDER BY id DESC", (tab,)):
+            STEP_HIST.setdefault(h["item_id"], []).append((h["ts"], h["detail"]))
     rows = q("SELECT * FROM items WHERE tab=? AND owner=? AND done_at IS NULL ORDER BY (due IS NULL), due, id DESC", (tab, emp()))
     hist = q("SELECT * FROM items WHERE tab=? AND owner=? AND done_at IS NOT NULL ORDER BY done_at DESC", (tab, emp()))
     if search:
