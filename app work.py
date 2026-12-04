@@ -580,16 +580,19 @@ def top_actions(tab, ncount, slots):
                         help="Notes (tick a task first)", on_click=on_msg_toggle, args=(sel,), use_container_width=True)
         slots[1].button("➕", key="tb_det", disabled=it is None, help="Details: dates and assignee (tick a task first)",
                         on_click=toggle_key, args=(f"open_{sel}",), use_container_width=True)
-    with slots[2].popover("🔄", disabled=it is None, help="Status and step (tick a task first)", use_container_width=True):
-        if it:
-            kst = f"tbstep_{sel}"
-            if kst not in ss:
-                ss[kst] = it["step"] or ""
-            st.text_input("Step taken: what are they doing now?", key=kst, max_chars=40,
-                          placeholder="e.g. Called client, waiting for documents")
-            st.button("💾 Save", key=f"tbsave_{sel}", type="primary", on_click=on_step_save, args=(sel,))
-            if ss.get("step_err") == sel:
-                st.error("Step type pannunga.")
+
+
+def row_step_box(i, it):
+    """🔄 on the ticked row: type the step taken and save (shows only on the selected work)."""
+    ss = st.session_state
+    kst = f"tbstep_{i}"
+    if kst not in ss:
+        ss[kst] = it["step"] or ""
+    st.text_input("Step taken: what are they doing now?", key=kst, max_chars=40,
+                  placeholder="e.g. Called client, waiting for documents")
+    st.button("💾 Save", key=f"tbsave_{i}", type="primary", on_click=on_step_save, args=(i,))
+    if ss.get("step_err") == i:
+        st.error("Step type pannunga.")
 
 
 def eff_stage(it):
@@ -740,7 +743,7 @@ def calc_colw(tab, items):
     return out
 
 
-DUAL_WIDTHS = [0.02, 0.87, 0.02, 0.09]   # checkbox | the one-line row | count | action button
+DUAL_WIDTHS = [0.02, 0.84, 0.02, 0.12]   # checkbox | the one-line row | count | action button
 
 
 def dual_layout(widths_em, keys, mins=None):
@@ -927,7 +930,10 @@ def render_item(it, tab, ncount=None):
     elif tab in DUAL:
         # the ✔ Complete button is hidden until this work is ticked (selected); nobody sees it before that
         if st.session_state.get("sel_item") == i and not st.session_state.get(f"delmode_{tab}"):
-            c3.button("✔", key=f"fin_{i}", on_click=on_complete, args=(i,), use_container_width=True,
+            b1, b2 = c3.columns(2, vertical_alignment="center")
+            with b1.popover("🔄", help="Status / step update", use_container_width=True):
+                row_step_box(i, it)
+            b2.button("✔", key=f"fin_{i}", on_click=on_complete, args=(i,), use_container_width=True,
                       help="Work finished: move to Completed history")
     else:
         c3.button("✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,), use_container_width=True,
@@ -1694,10 +1700,11 @@ else:
     cur_tab = next((t for t, c in CFG.items() if c["nav"] == st.session_state.get("section")), None)
     if cur_tab in DUAL:
         if is_admin():
-            nav_c, slot, dslot, a1, a2, a3 = st.columns([0.50, 0.15, 0.07, 0.075, 0.075, 0.075], vertical_alignment="center")
+            nav_c, slot, dslot, a1, a2 = st.columns([0.54, 0.16, 0.07, 0.08, 0.08], vertical_alignment="center")
+            a3 = None
         else:
-            nav_c, slot, a3 = st.columns([0.66, 0.18, 0.09], vertical_alignment="center")
-            dslot = a1 = a2 = None
+            nav_c, slot = st.columns([0.80, 0.20], vertical_alignment="center")
+            dslot = a1 = a2 = a3 = None
         acts = [a1, a2, a3]
         with nav_c:
             sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
