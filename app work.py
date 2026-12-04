@@ -718,6 +718,11 @@ def em_w(key, n):
     return n * 0.5 + 0.8
 
 
+def hdr_need(label):
+    """Width (em) the header title + its ⌄ arrow needs, so a title never runs into the next one."""
+    return len(label) * 0.6 + 1.6
+
+
 def calc_colw(tab, items):
     """One width per column = the longest text in that column over all rows shown (so rows line up, nothing is cut)."""
     if not items:
@@ -727,11 +732,12 @@ def calc_colw(tab, items):
     for k in range(len(all_cells[0])):
         key = all_cells[0][k]["key"]
         lw = max((len(w) for c in all_cells for w in c[k]["text"].split()), default=0)
-        mins.append(0 if key in FIXED_KEYS else min(lw, 30) * 0.58 + 0.9)
+        need = hdr_need(all_cells[0][k]["label"])
+        mins.append(0 if key in FIXED_KEYS else max(min(lw, 30) * 0.58 + 0.9, need))
         longest = max(len(c[k]["text"]) for c in all_cells)
         if key == "update":
             longest = max(longest, 16)
-        out.append(em_w(key, min(DUAL_CAP[key], max(longest, 4))))
+        out.append(max(em_w(key, min(DUAL_CAP[key], max(longest, 4))), need))
     COLMIN[tab] = mins
     return out
 
@@ -793,7 +799,7 @@ def render_dual_header(tab, all_items):
     cells = dual_cells(pool[0], tab)
     widths_em = COLW.get(tab)
     if not widths_em or len(widths_em) != len(cells):
-        widths_em = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 22 if c["key"] == "update" else 4))) for c in cells]
+        widths_em = [max(em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 22 if c["key"] == "update" else 4))), hdr_need(c["label"])) for c in cells]
     cols_css, fs = dual_layout(widths_em, [c["key"] for c in cells], COLMIN.get(tab) if COLW.get(tab) else None)
     kn = f"dhdr_{tab}"
     # the header columns use EXACTLY the same grid as the rows, so titles sit right above the data
@@ -852,7 +858,7 @@ def render_item(it, tab, ncount=None):
         # Mutual funds / Follow-ups: ONE line per work, nothing wrapped, nothing hidden
         cells, widths_ch = dual_cells(it, tab), COLW.get(tab)
         if not widths_ch or len(widths_ch) != len(cells):
-            widths_ch = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 22 if c["key"] == "update" else 4))) for c in cells]
+            widths_ch = [max(em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 22 if c["key"] == "update" else 4))), hdr_need(c["label"])) for c in cells]
         CELL = "font-weight:600;line-height:1.35;white-space:nowrap"
         CELL_WRAP = "font-weight:600;line-height:1.35;white-space:normal;overflow-wrap:normal;word-break:normal"
         deco = "text-decoration:line-through;opacity:.6;" if done else ""
