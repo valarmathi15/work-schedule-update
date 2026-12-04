@@ -12,7 +12,7 @@ import io
 import os
 import re
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 import streamlit as st
@@ -220,8 +220,15 @@ def x(sql, args=()):
     return cur
 
 
+IST = timezone(timedelta(hours=5, minutes=30))     # the app runs on a UTC server: "today" must follow Indian time
+
+
+def today_ist():
+    return datetime.now(IST).date()
+
+
 def now():
-    return datetime.now().isoformat(timespec="seconds")
+    return datetime.now(IST).isoformat(timespec="seconds")
 
 
 TEAM = "👥 Team overview"
@@ -294,7 +301,7 @@ def when_text(it):
             s += f" · took {days_text(n)}"
         return s
     if it["added"]:
-        n = (date.today() - date.fromisoformat(it["added"])).days
+        n = (today_ist() - date.fromisoformat(it["added"])).days
         return "Added today" if n <= 0 else f"Open for {days_text(n)}"
     return ""
 
@@ -452,7 +459,7 @@ def on_daily_add(key):
 
 
 def on_daily_tick(i, key, title):
-    day = date.today().isoformat()
+    day = today_ist().isoformat()
     if st.session_state[key]:
         x("INSERT OR IGNORE INTO daily_log(day,daily_id) VALUES(?,?)", (day, i))
         log("daily", title, "Daily ticked")
@@ -637,7 +644,7 @@ def dual_cells(it, tab):
     pc = {"p1": "#dc2626", "p2": "#c2410c", "p3": "#16a34a"}.get(it["status"], "#6b7280")
     cells.append(C("priority", "Priority", LAB.get(it["status"], ""), color=pc))
     # Due is ALWAYS shown: Completed / Overdue / Due today / Due <date> / No due date
-    today_d = date.today()
+    today_d = today_ist()
     if done:
         d_txt, d_col, d_fv = "✅ Done " + datetime.fromisoformat(it["done_at"]).strftime("%d %b"), "#16a34a", "Completed"
         d_tip = "Completed " + fmt_dt(it["done_at"]) + (f" (was due {fmt_d(it['due'])})" if it["due"] else "")
@@ -828,7 +835,7 @@ def render_dual_header(tab, all_items):
 def render_item(it, tab, ncount=None):
     i = it["id"]
     done = bool(it["done_at"])
-    late = (not done) and it["due"] and date.fromisoformat(it["due"]) < date.today()
+    late = (not done) and it["due"] and date.fromisoformat(it["due"]) < today_ist()
     widths = DUAL_WIDTHS if tab in DUAL else [0.05, 0.57, 0.08, 0.20]  # Mutual funds: wide, one-line row
     cs, c2, c4, c3 = st.columns(widths, vertical_alignment="center")
     ttl, rsn = split_reason(it)
@@ -882,7 +889,7 @@ def render_item(it, tab, ncount=None):
     if it["due"] and not done:
         if late:
             tag_txt = "🔴 Overdue, due "
-        elif tab in DUAL and it["due"] == date.today().isoformat():
+        elif tab in DUAL and it["due"] == today_ist().isoformat():
             tag_txt = "🟡 In progress, due today · "
         else:
             tag_txt = "Due "
@@ -978,7 +985,7 @@ def _mf_reset():
     ss["mf_rows"] = 1
     ss["mf_client"] = ""
     ss["mf_status"] = "p1"
-    ss["mf_added"] = date.today()
+    ss["mf_added"] = today_ist()
     ss["mf_due"] = None
 
 
@@ -1113,7 +1120,7 @@ def _mt_reset(tab):
     ss[f"{tab}_rows"] = 1
     ss[f"{tab}_client"] = ""
     ss[f"{tab}_status"] = "p1"
-    ss[f"{tab}_added"] = date.today()
+    ss[f"{tab}_added"] = today_ist()
     ss[f"{tab}_due"] = None
 
 
@@ -1259,7 +1266,7 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
         c = st.columns(5)
         status = c[0].selectbox("Status", cfg["statuses"], format_func=LAB.get)
         kind = c[1].selectbox("Type", ["Project", "Skill", "Work"]) if tab == "work" else None
-        added = c[2].date_input("Added date", value=date.today())
+        added = c[2].date_input("Added date", value=today_ist())
         due = c[3].date_input("Due date (optional)", value=None)
         if st.form_submit_button("Add", type="primary") and title.strip():
             add_item(tab, grp.strip(), title.strip(), kind, status, added, due)
@@ -1346,7 +1353,7 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
 
 
 def overview():
-    today = date.today()
+    today = today_ist()
     open_n = lambda t, extra="": q(f"SELECT COUNT(*) n FROM items WHERE tab=? AND owner=? AND done_at IS NULL {extra}", (t, emp()))[0]["n"]
     fin = q("SELECT added, done_at FROM items WHERE owner=? AND done_at IS NOT NULL AND added IS NOT NULL", (emp(),))
     avg = (sum((datetime.fromisoformat(r["done_at"]).date() - date.fromisoformat(r["added"])).days for r in fin) / len(fin)) if fin else None
@@ -1434,7 +1441,7 @@ def export_excel():
     PRI_FILL = {"Priority 1": "FECACA", "Priority 2": "FDE68A", "Priority 3": "BBF7D0"}
     STG_FILL = {"New": "DBEAFE", "In progress": "E9D5FF", "On hold": "FECACA"}
     thin = Side(style="thin", color="D1D5DB")
-    today_s = date.today().isoformat()
+    today_s = today_ist().isoformat()
 
     def style_sheet(ws, widths, fills=None):
         ws.freeze_panes = "A2"
@@ -1479,7 +1486,7 @@ def export_excel():
                 else:
                     row["Status"] = LAB.get(r["status"], "")
                 if r["added"]:
-                    end = datetime.fromisoformat(r["done_at"]).date() if done else date.today()
+                    end = datetime.fromisoformat(r["done_at"]).date() if done else today_ist()
                     days = (end - date.fromisoformat(r["added"])).days
                     nd = f"{days} day" + ("s" if days != 1 else "")
                     row["Days"] = ("Took " + nd) if done else (("Open for " + nd) if days else "Added today")
@@ -1525,7 +1532,7 @@ def export_excel():
 
 
 def team_overview(employees):
-    today = date.today()
+    today = today_ist()
     st.subheader("Workload by employee")
     data = []
     for e in employees:
@@ -1646,11 +1653,11 @@ if not employees:
 
 if mode == "Team overview":
     st.title("Team overview")
-    st.caption(date.today().strftime("%A, %d %B %Y"))
+    st.caption(today_ist().strftime("%A, %d %B %Y"))
     team_overview(employees)
 else:
     st.markdown(f"<div style='font-size:1.5rem;font-weight:700;line-height:1.2'>Work Tracker · {html.escape(emp())} "
-                f"<span style='font-size:.85rem;font-weight:400;opacity:.6'>· {date.today().strftime('%A, %d %B %Y')}</span></div>",
+                f"<span style='font-size:.85rem;font-weight:400;opacity:.6'>· {today_ist().strftime('%A, %d %B %Y')}</span></div>",
                 unsafe_allow_html=True)
     st.markdown("""<style>
     .block-container{padding-top:2.2rem!important;padding-bottom:1rem!important;padding-left:1.2rem!important;padding-right:1.2rem!important;max-width:100%!important}
