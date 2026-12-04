@@ -479,8 +479,14 @@ def on_msg_toggle(i):
     ss = st.session_state
     k = f"mopen_{i}"
     ss[k] = not ss.get(k, False)
-    if ss[k]:
+    if ss[k] and not is_admin():          # only the employee reading a note marks it as read
         x("UPDATE items SET seen_notes=(SELECT COUNT(*) FROM notes WHERE item_id=?) WHERE id=?", (i, i))
+
+
+def on_msg_open(i):
+    """Employee clicked the 💬 on the row: show the admin's note and mark it read (the 💬 then disappears)."""
+    st.session_state[f"mopen_{i}"] = True
+    x("UPDATE items SET seen_notes=(SELECT COUNT(*) FROM notes WHERE item_id=?) WHERE id=?", (i, i))
 
 
 def split_reason(it):
@@ -576,7 +582,7 @@ def top_actions(tab, ncount, slots):
         it = r[0] if r else None
     unread = max(ncount.get(sel, 0) - (it["seen_notes"] or 0), 0) if it else 0
     if is_admin():                                   # 💬 Notes and ➕ Details: admin only
-        slots[0].button("💬" + (f" :green[**{unread}**]" if unread else ""), key="tb_msg", disabled=it is None,
+        slots[0].button("💬", key="tb_msg", disabled=it is None,
                         help="Notes (tick a task first)", on_click=on_msg_toggle, args=(sel,), use_container_width=True)
         slots[1].button("➕", key="tb_det", disabled=it is None, help="Details: dates and assignee (tick a task first)",
                         on_click=toggle_key, args=(f"open_{sel}",), use_container_width=True)
@@ -945,8 +951,9 @@ def render_item(it, tab, ncount=None):
         st.session_state[f"sel_{i}"] = (st.session_state.get("sel_item") == i)
         cs.checkbox("Select", key=f"sel_{i}", label_visibility="collapsed",
                     help="Select this task, then use the buttons at the top", on_change=on_select, args=(i,))
-    if unread:
-        c4.markdown(f"💬 :green[**{unread}**]")
+    if not is_admin():
+        if unread and not done:       # a new note from the admin: visible until the employee has read it
+            c4.button(f"💬 {unread}", key=f"rdn_{i}", on_click=on_msg_open, args=(i,), help="New note from admin: click to read")
     elif total_notes:
         c4.caption(f"💬 {total_notes}")
     if st.session_state.get("sel_item") == i and not done and ncount is not None and tab not in DUAL and not st.session_state.get(f"delmode_{tab}"):
@@ -986,7 +993,8 @@ def render_item(it, tab, ncount=None):
                         st.markdown(f"- _{fmt_dt(n['ts'])}_ — {n['text']}")
         else:
             st.caption("No notes yet.")
-        st.text_input("Add note: what did you do?", key=f"nt_{i}", on_change=on_note, args=(i, f"nt_{i}"))
+        if is_admin():
+            st.text_input("Add note: what did you do?", key=f"nt_{i}", on_change=on_note, args=(i, f"nt_{i}"))
 
 
 MF_ROW_KEYS = ("mf_fund_", "mf_cat_", "mf_reason_", "mf_other_", "mf_amount_")
