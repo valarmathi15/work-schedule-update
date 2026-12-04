@@ -561,6 +561,37 @@ def toolbar(tab, ncount, item=None):
                            on_click=lambda k=f"cf_{sel}": st.session_state.update({k: True}), use_container_width=True)
 
 
+def top_actions(tab, ncount, slots):
+    """Notes / Details / Status as small buttons on the top row (next to Add item and the ➖), acting on the ticked task."""
+    ss = st.session_state
+    sel = ss.get("sel_item")
+    it = None
+    if sel:
+        r = q("SELECT * FROM items WHERE id=? AND tab=?", (sel, tab))
+        it = r[0] if r else None
+    unread = max(ncount.get(sel, 0) - (it["seen_notes"] or 0), 0) if it else 0
+    slots[0].button("💬" + (f" :green[**{unread}**]" if unread else ""), key="tb_msg", disabled=it is None,
+                    help="Notes (tick a task first)", on_click=on_msg_toggle, args=(sel,), use_container_width=True)
+    slots[1].button("➕", key="tb_det", disabled=it is None, help="Details: dates and assignee (tick a task first)",
+                    on_click=toggle_key, args=(f"open_{sel}",), use_container_width=True)
+    with slots[2].popover("🔄", disabled=it is None, help="Status and step (tick a task first)", use_container_width=True):
+        if it:
+            sts = CFG[tab]["statuses"]
+            st.radio("Priority", sts, index=sts.index(it["status"]) if it["status"] in sts else 0,
+                     format_func=LAB.get, key=f"tbst_{sel}", horizontal=True)
+            cur_stage = it["stage"] if it["stage"] in MF_STAGES else "new"
+            st.radio("Status", MF_STAGES, index=MF_STAGES.index(cur_stage), format_func=LAB.get,
+                     key=f"tbstg_{sel}", horizontal=True)
+            kst = f"tbstep_{sel}"
+            if kst not in ss:
+                ss[kst] = it["step"] or ""
+            st.text_input("Step taken: what are they doing now?", key=kst, max_chars=40,
+                          placeholder="e.g. Called client, waiting for documents")
+            st.button("💾 Save", key=f"tbsave_{sel}", type="primary", on_click=on_step_save, args=(sel,))
+            if ss.get("step_err") == sel:
+                st.error("In progress / Waiting-ku step type pannunga.")
+
+
 def eff_stage(it):
     """New / In progress / On hold. A work that already has a step typed is never still 'New': it is In progress."""
     sg = it["stage"] if it["stage"] in MF_STAGES else "new"
@@ -1182,7 +1213,7 @@ def reason_filter(tab, rows, hist, c1, c2, extra=None):
     return [r for r in rows if ok(r)], [r for r in hist if ok(r)]
 
 
-def tab_view(tab, search, top_slot=None, del_slot=None):
+def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
     cfg = CFG[tab]
     has_reasons = tab in ("mf", "follow")
     if has_reasons:  # Add item button with the reason filter right beside it
@@ -1248,8 +1279,8 @@ def tab_view(tab, search, top_slot=None, del_slot=None):
         show_hist_only = t1.toggle(f"Completed history ({len(hist)})", key=f"hist_{tab}")
         if any(st.session_state.get(f"hf_{tab}_{k}") for k in HF_KEYS[tab]):
             t2.button("✖ Clear filters", key=f"hfclr_{tab}", on_click=clear_hfilters, args=(tab,))
-        if not st.session_state.get(f"delmode_{tab}") and not show_hist_only:
-            toolbar(tab, nc)          # common Notes / Details / Status bar on top: tick a task, use it here
+        if act_slots:
+            top_actions(tab, nc, act_slots)
     else:  # status "tabs": every status is always listed, with how many works are in it
         opts = ["all"] + cfg["statuses"]
         saved = st.session_state.get(f"flt_{tab}_v", "all")
@@ -1615,13 +1646,15 @@ else:
     cur_tab = next((t for t, c in CFG.items() if c["nav"] == st.session_state.get("section")), None)
     if cur_tab in DUAL:
         if is_admin():
-            nav_c, slot, dslot = st.columns([0.72, 0.17, 0.11], vertical_alignment="center")
+            nav_c, slot, dslot, a1, a2, a3 = st.columns([0.50, 0.15, 0.07, 0.075, 0.075, 0.075], vertical_alignment="center")
         else:
-            (nav_c, slot), dslot = st.columns([0.82, 0.18], vertical_alignment="center"), None
+            nav_c, slot, a1, a2, a3 = st.columns([0.55, 0.16, 0.09, 0.09, 0.09], vertical_alignment="center")
+            dslot = None
+        acts = [a1, a2, a3]
         with nav_c:
             sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
     else:
-        slot = dslot = None
+        slot = dslot = acts = None
         sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
     if sel == "Overview":
         overview()
@@ -1629,4 +1662,4 @@ else:
         activity_log()
     else:
         _t = next(t for t, c in CFG.items() if c["nav"] == sel)
-        tab_view(_t, search, slot if _t in DUAL else None, dslot if _t in DUAL else None)
+        tab_view(_t, search, slot if _t in DUAL else None, dslot if _t in DUAL else None, acts if _t in DUAL else None)
