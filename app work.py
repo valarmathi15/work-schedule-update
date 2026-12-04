@@ -575,15 +575,13 @@ def top_actions(tab, ncount, slots):
         r = q("SELECT * FROM items WHERE id=? AND tab=?", (sel, tab))
         it = r[0] if r else None
     unread = max(ncount.get(sel, 0) - (it["seen_notes"] or 0), 0) if it else 0
-    slots[0].button("💬" + (f" :green[**{unread}**]" if unread else ""), key="tb_msg", disabled=it is None,
-                    help="Notes (tick a task first)", on_click=on_msg_toggle, args=(sel,), use_container_width=True)
-    slots[1].button("➕", key="tb_det", disabled=it is None, help="Details: dates and assignee (tick a task first)",
-                    on_click=toggle_key, args=(f"open_{sel}",), use_container_width=True)
+    if is_admin():                                   # 💬 Notes and ➕ Details: admin only
+        slots[0].button("💬" + (f" :green[**{unread}**]" if unread else ""), key="tb_msg", disabled=it is None,
+                        help="Notes (tick a task first)", on_click=on_msg_toggle, args=(sel,), use_container_width=True)
+        slots[1].button("➕", key="tb_det", disabled=it is None, help="Details: dates and assignee (tick a task first)",
+                        on_click=toggle_key, args=(f"open_{sel}",), use_container_width=True)
     with slots[2].popover("🔄", disabled=it is None, help="Status and step (tick a task first)", use_container_width=True):
         if it:
-            sts = CFG[tab]["statuses"]
-            st.radio("Priority", sts, index=sts.index(it["status"]) if it["status"] in sts else 0,
-                     format_func=LAB.get, key=f"tbst_{sel}", horizontal=True)
             kst = f"tbstep_{sel}"
             if kst not in ss:
                 ss[kst] = it["step"] or ""
@@ -1694,8 +1692,8 @@ else:
         if is_admin():
             nav_c, slot, dslot, a1, a2, a3 = st.columns([0.50, 0.15, 0.07, 0.075, 0.075, 0.075], vertical_alignment="center")
         else:
-            nav_c, slot, a1, a2, a3 = st.columns([0.55, 0.16, 0.09, 0.09, 0.09], vertical_alignment="center")
-            dslot = None
+            nav_c, slot, a3 = st.columns([0.66, 0.18, 0.09], vertical_alignment="center")
+            dslot = a1 = a2 = None
         acts = [a1, a2, a3]
         with nav_c:
             sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
