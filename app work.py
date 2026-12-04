@@ -1317,10 +1317,15 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
         # earliest due date first (no due date last); same date -> Priority 1, 2, 3
         rows.sort(key=lambda r: (r["due"] is None, r["due"] or "",
                                  cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99))
-        t1, t2 = tcol.columns([0.4, 0.6], vertical_alignment="bottom")
-        show_hist_only = t1.toggle(f"Completed history ({len(hist)})", key=f"hist_{tab}")
+        # completed works are listed only when "Completed" is ticked in the Status filter (no separate toggle)
+        if "Completed" in (st.session_state.get(f"hf_{tab}_status") or []):
+            hist = sorted(hist, key=lambda r: r["done_at"] or "", reverse=True)
+            rows = rows + hist
+            hist = []
+        else:
+            hist = []
         if any(st.session_state.get(f"hf_{tab}_{k}") for k in HF_KEYS[tab]):
-            t2.button("✖ Clear filters", key=f"hfclr_{tab}", on_click=clear_hfilters, args=(tab,))
+            tcol.button("✖ Clear filters", key=f"hfclr_{tab}", on_click=clear_hfilters, args=(tab,))
         if act_slots:
             top_actions(tab, nc, act_slots)
     else:  # status "tabs": every status is always listed, with how many works are in it
@@ -1333,7 +1338,7 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
         st.session_state[f"flt_{tab}_v"] = pick
         rows = [r for r in rows if pick == "all" or r["status"] == pick]
     if tab in DUAL:
-        COLW[tab] = calc_colw(tab, list(rows) + list(hist))
+        COLW[tab] = calc_colw(tab, list(rows) + list(hist)) if (rows or hist) else None
     def show_open():
         if rows:
             render_dual_header(tab, all_items)
@@ -1341,7 +1346,7 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
                 render_item(r, tab, nc)
                 st.markdown(THIN_HR, unsafe_allow_html=True)
         else:
-            st.info("Nothing open under these filters. Clear the filters, tick 'Completed history', or add an item above.")
+            st.info("Nothing here under these filters. Clear the filters, or tick 'Completed' in the Status filter to see finished works.")
 
     def show_history():
         st.subheader("Completed history")
@@ -1353,11 +1358,8 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
         else:
             st.caption("Nothing completed yet. Tick an item and it moves here with the added date, completed date and days taken.")
 
-    if tab in ("mf", "follow"):  # "Completed history" is one of the dropdown options
-        if show_hist_only:
-            show_history()
-        else:
-            show_open()
+    if tab in ("mf", "follow"):  # finished works appear when "Completed" is ticked in the Status filter
+        show_open()
     else:
         show_open()
         show_history()
