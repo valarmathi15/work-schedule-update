@@ -1595,6 +1595,23 @@ def export_excel():
     return buf.getvalue()
 
 
+def excel_icon(slot):
+    """One ⬇ symbol at the top: click once to prepare, click the highlighted ⬇ to download the Excel."""
+    if st.session_state.get("xl_ready"):
+        try:
+            slot.download_button("⬇", export_excel(), file_name="work_tracker.xlsx", type="primary",
+                                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                 on_click=lambda: st.session_state.update({"xl_ready": False}),
+                                 help="Excel is ready: click to download", use_container_width=True)
+        except ImportError:
+            rows = q("SELECT owner,tab,grp,title,kind,status,added,due,done_at FROM items")
+            slot.download_button("⬇", pd.DataFrame([dict(r) for r in rows]).to_csv(index=False),
+                                 file_name="work_tracker.csv", mime="text/csv", use_container_width=True)
+    else:
+        slot.button("⬇", help="Download all as Excel (click, then click the ⬇ again)", use_container_width=True,
+                    on_click=lambda: st.session_state.update({"xl_ready": True}))
+
+
 def team_overview(employees):
     today = today_ist()
     st.subheader("Workload by employee")
@@ -1692,18 +1709,6 @@ with st.sidebar:
                    "otherwise nobody can delete or reassign tasks.")
     mode = "Team overview" if picked == TEAM else "Employee work"
     search = st.text_input("Search tabs") if mode == "Employee work" else ""
-    # built only when asked, so it does not slow down every click
-    if st.session_state.get("xl_ready"):
-        try:
-            st.download_button("⬇ Download Excel", export_excel(), file_name="work_tracker.xlsx",
-                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                               on_click=lambda: st.session_state.update({"xl_ready": False}))
-        except ImportError:
-            rows = q("SELECT owner,tab,grp,title,kind,status,added,due,done_at FROM items")
-            st.download_button("⬇ Download CSV", pd.DataFrame([dict(r) for r in rows]).to_csv(index=False),
-                               file_name="work_tracker.csv", mime="text/csv")
-    else:
-        st.button("Download all as Excel", on_click=lambda: st.session_state.update({"xl_ready": True}))
     if DB_URL:
         st.success("✅ Permanent database connected. Data will not be lost.")
     else:
@@ -1716,7 +1721,9 @@ if not employees:
     st.stop()
 
 if mode == "Team overview":
-    st.title("Team overview")
+    _tt, _dl = st.columns([0.94, 0.06], vertical_alignment="center")
+    _tt.title("Team overview")
+    excel_icon(_dl)
     st.caption(today_ist().strftime("%A, %d %B %Y"))
     team_overview(employees)
 else:
@@ -1752,17 +1759,21 @@ else:
     cur_tab = next((t for t, c in CFG.items() if c["nav"] == st.session_state.get("section")), None)
     if cur_tab in DUAL:
         if is_admin():
-            nav_c, slot, dslot = st.columns([0.70, 0.19, 0.08], vertical_alignment="center")
+            nav_c, slot, dslot, dl_c = st.columns([0.64, 0.17, 0.07, 0.06], vertical_alignment="center")
             a1 = a2 = a3 = None
         else:
-            nav_c, slot = st.columns([0.80, 0.20], vertical_alignment="center")
+            nav_c, slot, dl_c = st.columns([0.74, 0.19, 0.06], vertical_alignment="center")
             dslot = a1 = a2 = a3 = None
         acts = [a1, a2, a3]
         with nav_c:
             sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
+        excel_icon(dl_c)
     else:
         slot = dslot = acts = None
-        sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
+        nav_c, dl_c = st.columns([0.94, 0.06], vertical_alignment="center")
+        with nav_c:
+            sel = st.radio("Section", sections, horizontal=True, key="section", label_visibility="collapsed")
+        excel_icon(dl_c)
     if sel == "Overview":
         overview()
     elif sel == "Activity log":
