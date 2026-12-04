@@ -973,7 +973,20 @@ def render_item(it, tab, ncount=None):
         w1.warning("Indha task-a delete pannanuma?")
         w2.button("Yes, delete", key=f"rmy_{i}", type="primary", on_click=on_remove, args=(i,))
         w3.button("Cancel", key=f"rmn_{i}", on_click=lambda k=ckey: st.session_state.update({k: False}))
-    if is_open:
+    if is_open and tab in DUAL:
+        # small admin panel under the ticked work: Due date | Priority | POC (no Added date, no Reason)
+        names = [r["name"] for r in q("SELECT name FROM employees ORDER BY name")]
+        pris = CFG[tab]["statuses"]
+        with st.container(key=f"det_{i}"):
+            e1, e2, e3, _sp = st.columns([0.9, 0.8, 0.8, 1.6])
+            e1.date_input("Due date", value=date.fromisoformat(it["due"]) if it["due"] else None,
+                          key=f"du_{i}", on_change=on_date, args=(i, "due", f"du_{i}"))
+            e2.selectbox("Priority", pris, index=pris.index(it["status"]) if it["status"] in pris else 0,
+                         format_func=LAB.get, key=f"pr_{i}", on_change=on_priority, args=(i, f"pr_{i}"))
+            if len(names) > 1:
+                e3.selectbox("POC", names, index=names.index(it["owner"]) if it["owner"] in names else 0,
+                             key=f"ow_{i}", on_change=on_owner, args=(i, f"ow_{i}"))
+    elif is_open:
         if rsn:
             cat_, _, rr_ = rsn.partition(" → ")
             st.markdown(f"🏷 **Reason:** {cat_ + ' → ' if rr_ else ''}{rr_ or cat_}")
@@ -1705,6 +1718,11 @@ else:
         box-shadow:0 3px 10px rgba(217,119,6,.35)}
     [class*="st-key-hold_"] button p{color:#fff;font-weight:600;font-size:.8rem;white-space:nowrap}
     [class*="st-key-hold_"] button{padding:.2rem .45rem;min-height:2rem}
+    [class*="st-key-det_"]{margin:-.3rem 0 .2rem 0}
+    [class*="st-key-det_"] label p{font-size:.7rem!important;opacity:.7;margin-bottom:0!important}
+    [class*="st-key-det_"] [data-baseweb="input"],[class*="st-key-det_"] [data-baseweb="select"]>div{min-height:1.9rem!important;font-size:.8rem!important}
+    [class*="st-key-det_"] input{padding:.15rem .5rem!important;font-size:.8rem!important}
+    [class*="st-key-det_"] [data-testid="stVerticalBlock"]{gap:.2rem}
     [class*="st-key-fin_"] button{border-radius:999px;min-height:2rem;padding:.2rem 0;border:1px solid #059669;color:#059669}
     [class*="st-key-reo_"] button{border-radius:999px;border:1px dashed #9ca3af}
     </style>""", unsafe_allow_html=True)
