@@ -653,9 +653,14 @@ def dual_cells(it, tab):
     return cells
 
 
+FIXED_KEYS = ("id", "amount", "priority", "due", "poc", "status")
+
+
 def em_w(key, n):
     """Width (in em) for n characters of bold text; Due carries an emoji so it gets a little more."""
-    return n * (0.47 if key == "status" else 0.5) + 0.8 + (1.2 if key == "due" else 0)
+    if key in FIXED_KEYS:          # short columns keep their full width, so text never runs into the next column
+        return n * 0.62 + 1.0 + (1.6 if key == "due" else 0)
+    return n * 0.5 + 0.8
 
 
 def calc_colw(tab, items):
@@ -676,9 +681,9 @@ def calc_colw(tab, items):
 DUAL_WIDTHS = [0.02, 0.795, 0.02, 0.165]   # checkbox | the one-line row | count | action button
 
 
-def dual_layout(widths_em):
+def dual_layout(widths_em, keys):
     """Grid columns + font size shared by the header row and every work row, so they line up exactly."""
-    tracks = [f"minmax(0,{w:.1f}fr)" for w in widths_em]
+    tracks = [f"{w:.1f}em" if k in FIXED_KEYS else f"minmax(0,{w:.1f}fr)" for w, k in zip(widths_em, keys)]
     gaps = (len(widths_em) - 1) * 8
     fs = f"font-size:.8rem;font-size:clamp(.74rem,calc((100cqw - {gaps}px) / {sum(widths_em) * 1.06:.1f}),.88rem)"
     return " ".join(tracks), fs
@@ -721,7 +726,7 @@ def render_dual_header(tab, all_items):
     widths_em = COLW.get(tab)
     if not widths_em or len(widths_em) != len(cells):
         widths_em = [em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 22 if c["key"] == "update" else 4))) for c in cells]
-    cols_css, fs = dual_layout(widths_em)
+    cols_css, fs = dual_layout(widths_em, [c["key"] for c in cells])
     kn = f"dhdr_{tab}"
     # the header columns use EXACTLY the same grid as the rows, so titles sit right above the data
     st.markdown(
@@ -793,7 +798,7 @@ def render_item(it, tab, ncount=None):
             else:
                 style = CELL + (f";color:{c['color']}" if c.get("color") else "")
             out += (f"<div style='min-width:0'><div style='{style}' title='{html.escape(c['tip'] or c['text'])}'>{inner}</div></div>")
-        cols_css, fs = dual_layout(widths_ch)
+        cols_css, fs = dual_layout(widths_ch, [c["key"] for c in cells])
         c2.markdown(f"<div style='container-type:inline-size;width:100%'><div style='display:grid;"
                     f"grid-template-columns:{cols_css};column-gap:.5rem;align-items:center;{fs};{deco}'>{out}</div></div>",
                     unsafe_allow_html=True)
