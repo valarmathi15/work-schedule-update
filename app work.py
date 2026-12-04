@@ -763,7 +763,15 @@ def apply_hfilters(tab, items):
     return out
 
 
+def sync_hf(tab, k, opts):
+    ss = st.session_state
+    wk = f"hf_{tab}_{k}"
+    ss[wk] = [o for o in opts if ss.get(f"{wk}__{o}")]
+
+
 def clear_hfilters(tab):
+    for ck in [ck for ck in st.session_state.keys() if ck.startswith(f"hf_{tab}_") and "__" in ck]:
+        st.session_state[ck] = False
     for k in HF_KEYS[tab]:
         st.session_state[f"hf_{tab}_{k}"] = []
 
@@ -806,7 +814,18 @@ def render_dual_header(tab, all_items):
                 wk = f"hf_{tab}_{k}"
                 ss[wk] = [v for v in ss.get(wk, []) if v in opts]
                 with col.popover(c["label"] + (" ●" if ss[wk] else "")):
-                    st.multiselect(f"Show only these {c['label']}", opts, key=wk, placeholder="All")
+                    with st.container(key=f"hfpop_{tab}_{k}"):       # small tick list: click as many as you like
+                        for o in opts:
+                            ck = f"{wk}__{o}"
+                            if ck not in ss:
+                                ss[ck] = o in ss[wk]
+                            st.checkbox(o, key=ck, on_change=sync_hf, args=(tab, k, opts))
+    st.markdown(
+        "<style>div[data-testid='stPopoverBody']:has([class*='st-key-hfpop_']){min-width:0!important;width:12rem!important;"
+        "max-width:80vw;padding:.45rem .7rem!important}"
+        "[class*='st-key-hfpop_']{gap:.05rem!important}"
+        "[class*='st-key-hfpop_'] [data-testid='stCheckbox']{min-height:0!important;padding:0!important}"
+        "[class*='st-key-hfpop_'] label{font-size:.85rem!important;margin:0!important}</style>", unsafe_allow_html=True)
     st.markdown(THIN_HR, unsafe_allow_html=True)
 
 
