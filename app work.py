@@ -948,6 +948,10 @@ def render_item(it, tab, ncount=None):
                 b0, b1, b2 = c3.columns(3, vertical_alignment="center")
                 b0.button("💬", key=f"rowmsg_{i}", on_click=on_msg_toggle, args=(i,), use_container_width=True,
                           help="Notes for this work")
+            elif total_notes:      # employee: can only READ the admin's notes (no adding)
+                b0, b1, b2 = c3.columns(3, vertical_alignment="center")
+                b0.button("💬", key=f"rowmsg_{i}", on_click=on_msg_toggle, args=(i,), use_container_width=True,
+                          help="Read the notes for this work")
             else:
                 b1, b2 = c3.columns(2, vertical_alignment="center")
             with b1.popover("🔄", help="Status / step update", use_container_width=True):
