@@ -617,7 +617,7 @@ def split_client_id(grp):
 
 COLW = {}  # per tab: column widths (in characters) so every row lines up
 DUAL_CAP = {"client": 60, "id": 14, "fund": 60, "amount": 10, "task": 60, "reason": 60,
-            "priority": 10, "due": 17, "poc": 24, "status": 20, "update": 36}   # nothing is cut with "..."
+            "priority": 10, "due": 21, "poc": 24, "days": 9, "status": 20, "update": 36}   # nothing is cut with "..."
 DUAL_MIN = {"client": 8, "task": 12, "fund": 14, "reason": 12}   # characters   # only these may shrink (with ...), Status never does
 
 
@@ -651,14 +651,27 @@ def dual_cells(it, tab):
     else:
         dd = date.fromisoformat(it["due"])
         d_tip = "Due " + fmt_d(it["due"])
-        if dd < today_d:
+        late_d = (today_d - dd).days
+        if late_d > PAST_DUE_DAYS:
             d_txt, d_col, d_fv = f"🔴 Overdue {dd.strftime('%d %b')}", "#dc2626", "Overdue"
-            d_tip += f" ({(today_d - dd).days} day(s) late)"
-        elif dd == today_d:
+            d_tip += f" ({late_d} days late)"
+        elif late_d > 0:
+            d_txt, d_col, d_fv = f"🟠 Past due {dd.strftime('%d %b')}", "#ea580c", "Past due"
+            d_tip += f" ({late_d} day(s) late)"
+        elif late_d == 0:
             d_txt, d_col, d_fv = "🟡 Due today", "#b45309", "Due today"
         else:
-            d_txt, d_col, d_fv = f"🟢 Due {dd.strftime('%d %b')}", "#16a34a", "Upcoming"
+            d_txt, d_col, d_fv = f"🟢 On track · {dd.strftime('%d %b')}", "#16a34a", "On track"
     cells.append(C("due", "Due", d_txt, d_tip, d_col, d_fv))
+    # Days = how many days since the work was added (stops counting once it is completed)
+    if it["added"]:
+        end_d = datetime.fromisoformat(it["done_at"]).date() if done else today_d
+        nd_ = max((end_d - date.fromisoformat(it["added"])).days, 0)
+        d2_txt = "Today" if nd_ == 0 else (f"{nd_} day" + ("s" if nd_ != 1 else ""))
+        d2_fv = "0-2 days" if nd_ <= 2 else ("3-7 days" if nd_ <= 7 else "8+ days")
+    else:
+        d2_txt, d2_fv = "—", ""
+    cells.append(C("days", "Days", d2_txt, "Days since this work was added", "#6b7280", d2_fv))
     # POC = point of contact: the employee who is doing this work (only the admin can change it)
     cells.append(C("poc", "POC", it["owner"] or "", "Point of contact: who is doing this work"))
     sg = eff_stage(it)
@@ -686,7 +699,8 @@ def dual_cells(it, tab):
 
 
 COLMIN = {}   # per tab: the longest single word of each flexible column, so a word is never split
-FIXED_KEYS = ("id", "amount", "priority", "due", "poc", "status")
+PAST_DUE_DAYS = 2      # 1..2 days after the due date = Past due, more than that = Overdue
+FIXED_KEYS = ("days", "id", "amount", "priority", "due", "poc", "status")
 
 
 def em_w(key, n):
@@ -726,10 +740,11 @@ def dual_layout(widths_em, keys, mins=None):
     return " ".join(tracks), fs
 
 
-HF_KEYS = {"mf": ["client", "id", "fund", "amount", "reason", "priority", "due", "poc", "status", "update"],
-           "follow": ["client", "task", "reason", "priority", "due", "poc", "status", "update"]}
+HF_KEYS = {"mf": ["client", "id", "fund", "amount", "reason", "priority", "due", "days", "poc", "status", "update"],
+           "follow": ["client", "task", "reason", "priority", "due", "days", "poc", "status", "update"]}
 HF_ORDER = {"priority": ["Priority 1", "Priority 2", "Priority 3"],
-            "due": ["Overdue", "Due today", "Upcoming", "No due date", "Completed"],
+            "due": ["Overdue", "Past due", "Due today", "On track", "No due date", "Completed"],
+            "days": ["0-2 days", "3-7 days", "8+ days"],
             "status": ["New", "In progress", "On hold"],
             "update": ["Updated today", "Old update"]}
 
@@ -1350,10 +1365,12 @@ def overview():
                             reason=g("reason"), priority=g("priority"), due=g("due"), status=g("status"))
                 cols = dict(priority=col("priority"), due=col("due"), status=col("status"))
             else:                                   # Work plan / Execution rows
-                late = date.fromisoformat(r["due"]) < today
+                late = (today - date.fromisoformat(r["due"])).days
+                dtxt = (f"🔴 Overdue {date.fromisoformat(r['due']).strftime('%d %b')}" if late > PAST_DUE_DAYS else
+                        f"🟠 Past due {date.fromisoformat(r['due']).strftime('%d %b')}" if late > 0 else "🟡 Due today")
                 vals = dict(client=r["grp"] or "", id="", what=r["title"], amount="", reason="",
-                            priority="", status="", due=(f"🔴 Overdue {date.fromisoformat(r['due']).strftime('%d %b')}" if late else "🟡 Due today"))
-                cols = dict(due="#dc2626" if late else "#b45309")
+                            priority="", status="", due=dtxt)
+                cols = dict(due="#dc2626" if late > PAST_DUE_DAYS else ("#ea580c" if late > 0 else "#b45309"))
             sec = CFG[r["tab"]]["nav"]
             def td(k, bold=False):
                 c = cols.get(k, "")
