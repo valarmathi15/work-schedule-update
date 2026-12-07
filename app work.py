@@ -798,6 +798,17 @@ def sync_hf(tab, k, opts):
     ss = st.session_state
     wk = f"hf_{tab}_{k}"
     ss[wk] = [o for o in opts if ss.get(f"{wk}__{o}")]
+    ss[f"{wk}__All"] = bool(opts) and len(ss[wk]) == len(opts)     # keep the "All" box in step
+
+
+def sync_all(tab, k, opts):
+    """"All" ticked = every option ticked (open and completed works together); unticked = nothing ticked."""
+    ss = st.session_state
+    wk = f"hf_{tab}_{k}"
+    on = bool(ss.get(f"{wk}__All"))
+    ss[wk] = list(opts) if on else []
+    for o in opts:
+        ss[f"{wk}__{o}"] = on
 
 
 def clear_hfilters(tab):
@@ -846,6 +857,11 @@ def render_dual_header(tab, all_items):
                 ss[wk] = [v for v in ss.get(wk, []) if v in opts]
                 with col.popover(c["label"] + (" ●" if ss[wk] else "")):
                     with st.container(key=f"hfpop_{tab}_{k}"):       # small tick list: click as many as you like
+                        if k == "status":
+                            ca = f"{wk}__All"
+                            if ca not in ss:
+                                ss[ca] = bool(opts) and len(ss[wk]) == len(opts)
+                            st.checkbox("All", key=ca, on_change=sync_all, args=(tab, k, opts))
                         for o in opts:
                             ck = f"{wk}__{o}"
                             if ck not in ss:
