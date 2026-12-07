@@ -332,7 +332,7 @@ def on_step_save(i):
     new = ss.get(f"tbst_{i}", it["status"])
     old_stage = it["stage"] or "new"
     new_stage = it["stage"]
-    step = ss.get(f"tbstep_{i}", "").strip()
+    step = cap1(ss.get(f"tbstep_{i}", ""))
     if not is_mf and new in ("progress", "waiting") and not step:
         ss["step_err"] = i
         return
@@ -387,7 +387,7 @@ def on_date(i, field, key):
 
 
 def on_note(i, key):
-    text = st.session_state[key].strip()
+    text = cap1(st.session_state[key])
     if text:
         it = get(i)
         x("INSERT INTO notes(item_id,ts,text) VALUES(?,?,?)", (i, now(), text))
@@ -609,6 +609,12 @@ def row_step_box(i, it):
               help="Work finished: moves to Completed (see it with Status ▸ Completed)")
     if ss.get("step_err") == i:
         st.error("Step type pannunga.")
+
+
+def cap1(t):
+    """First letter capital, whatever was typed."""
+    t = (t or "").strip()
+    return t[:1].upper() + t[1:]
 
 
 def eff_stage(it):
@@ -896,16 +902,16 @@ def render_item(it, tab, ncount=None):
         deco = ""          # completed works look exactly like the others (no strike-through, no fading)
         out = ""
         for c in cells:
-            inner = html.escape(c["text"]) if c["text"] else "—"
+            inner = html.escape(cap1(c["text"])) if c["text"] else "—"
             if c["key"] == "status":
                 inner = f"<span style='color:{c['color']};font-weight:800'>● {html.escape(c['stage'])}</span>"
                 style = CELL_WRAP
             elif c["key"] == "update":
-                inner = (f"<div style='font-weight:700;color:#15803d'>{html.escape(c['text'])}</div>" if c["text"] else "—")
+                inner = (f"<div style='font-weight:700;color:#15803d'>{html.escape(cap1(c['text']))}</div>" if c["text"] else "—")
                 style = CELL_WRAP
             elif c["key"] == "old":
                 inner = ("".join(f"<div style='font-weight:500;color:#6b7280;margin-bottom:2px'>"
-                                 f"<b>{datetime.fromisoformat(ts).strftime('%d %b')}</b> · {html.escape(tx)}</div>"
+                                 f"<b>{datetime.fromisoformat(ts).strftime('%d %b')}</b> · {html.escape(cap1(tx))}</div>"
                                  for ts, tx in c.get("olds", [])) or "—")
                 style = CELL_WRAP
             elif c["key"] in ("client", "task", "fund", "reason"):
