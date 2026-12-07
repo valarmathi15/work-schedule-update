@@ -605,6 +605,8 @@ def row_step_box(i, it):
     st.text_input("Step taken: what are they doing now?", key=kst, max_chars=40,
                   placeholder="e.g. Called client, waiting for documents")
     st.button("💾 Save", key=f"tbsave_{i}", type="primary", on_click=on_step_save, args=(i,))
+    st.button("✔ Mark as completed", key=f"fin_{i}", on_click=on_complete, args=(i,),
+              help="Work finished: moves to Completed (see it with Status ▸ Completed)")
     if ss.get("step_err") == i:
         st.error("Step type pannunga.")
 
@@ -757,7 +759,7 @@ def calc_colw(tab, items):
     return out
 
 
-DUAL_WIDTHS = [0.02, 0.81, 0.02, 0.15]   # checkbox | the one-line row | count | action button
+DUAL_WIDTHS = [0.02, 0.88, 0.02, 0.08]   # checkbox | the one-line row | count | action button
 
 
 def dual_layout(widths_em, keys, mins=None):
@@ -942,22 +944,7 @@ def render_item(it, tab, ncount=None):
     if done:
         c3.button("↩ Reopen", key=f"reo_{i}", on_click=on_reopen, args=(i,), use_container_width=True)
     elif tab in DUAL:
-        # the ✔ Complete button is hidden until this work is ticked (selected); nobody sees it before that
-        if st.session_state.get("sel_item") == i and not st.session_state.get(f"delmode_{tab}"):
-            if is_admin():
-                b0, b1, b2 = c3.columns(3, vertical_alignment="center")
-                b0.button("💬", key=f"rowmsg_{i}", on_click=on_msg_toggle, args=(i,), use_container_width=True,
-                          help="Notes for this work")
-            elif total_notes:      # employee: can only READ the admin's notes (no adding)
-                b0, b1, b2 = c3.columns(3, vertical_alignment="center")
-                b0.button("💬", key=f"rowmsg_{i}", on_click=on_msg_toggle, args=(i,), use_container_width=True,
-                          help="Read the notes for this work")
-            else:
-                b1, b2 = c3.columns(2, vertical_alignment="center")
-            with b1.popover("🔄", help="Status / step update", use_container_width=True):
-                row_step_box(i, it)
-            b2.button("✔", key=f"fin_{i}", on_click=on_complete, args=(i,), use_container_width=True,
-                      help="Work finished: move to Completed history")
+        pass          # actions sit under the client name (below), nothing on the right
     else:
         c3.button("✔ Complete", key=f"cmp_{i}", on_click=on_complete, args=(i,), use_container_width=True,
                   help="Mark this work as completed")
@@ -985,6 +972,14 @@ def render_item(it, tab, ncount=None):
         w1.warning("Indha task-a delete pannanuma?")
         w2.button("Yes, delete", key=f"rmy_{i}", type="primary", on_click=on_remove, args=(i,))
         w3.button("Cancel", key=f"rmn_{i}", on_click=lambda k=ckey: st.session_state.update({k: False}))
+    if tab in DUAL and not done and st.session_state.get("sel_item") == i and not st.session_state.get(f"delmode_{tab}"):
+        with st.container(key=f"acts_{i}"):
+            q0, q1, q2, _q3 = st.columns([0.03, 0.085, 0.085, 0.80], vertical_alignment="center")
+            if is_admin() or total_notes:        # employee only reads notes, admin also writes them
+                q1.button("💬 Notes", key=f"rowmsg_{i}", on_click=on_msg_toggle, args=(i,), use_container_width=True,
+                          help="Notes for this work" if is_admin() else "Read the notes for this work")
+            with q2.popover("🔄 Status", help="Type the step taken / mark completed", use_container_width=True):
+                row_step_box(i, it)
     if is_open and tab in DUAL:
         # small admin panel under the ticked work: Due date | Priority | POC (no Added date, no Reason)
         names = [r["name"] for r in q("SELECT name FROM employees ORDER BY name")]
@@ -1751,7 +1746,9 @@ else:
     [class*="st-key-det_"] [data-baseweb="input"],[class*="st-key-det_"] [data-baseweb="base-input"],
     [class*="st-key-det_"] [data-baseweb="select"]>div{height:2rem!important}
     [class*="st-key-det_"] input{padding-top:0!important;padding-bottom:0!important;height:1.9rem!important}
-    [class*="st-key-fin_"] button{border-radius:999px;min-height:2rem;padding:.2rem 0;border:1px solid #059669;color:#059669}
+    [class*="st-key-acts_"]{margin:-.45rem 0 .05rem 0}
+    [class*="st-key-acts_"] button{min-height:1.7rem!important;padding:.05rem .4rem!important;border-radius:8px;font-size:.78rem}
+    [class*="st-key-acts_"] button p{font-size:.78rem!important;white-space:nowrap}
     [class*="st-key-reo_"] button{border-radius:999px;border:1px dashed #9ca3af}
     </style>""", unsafe_allow_html=True)
     # only the selected section is loaded (st.tabs would load all of them on every click)
