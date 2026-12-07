@@ -857,11 +857,10 @@ def render_dual_header(tab, all_items):
                 ss[wk] = [v for v in ss.get(wk, []) if v in opts]
                 with col.popover(c["label"] + (" ●" if ss[wk] else "")):
                     with st.container(key=f"hfpop_{tab}_{k}"):       # small tick list: click as many as you like
-                        if k == "status":
-                            ca = f"{wk}__All"
-                            if ca not in ss:
-                                ss[ca] = bool(opts) and len(ss[wk]) == len(opts)
-                            st.checkbox("All", key=ca, on_change=sync_all, args=(tab, k, opts))
+                        ca = f"{wk}__All"                                  # "All" in every filter
+                        if ca not in ss:
+                            ss[ca] = bool(opts) and len(ss[wk]) == len(opts)
+                        st.checkbox("All", key=ca, on_change=sync_all, args=(tab, k, opts))
                         for o in opts:
                             ck = f"{wk}__{o}"
                             if ck not in ss:
@@ -918,7 +917,7 @@ def render_item(it, tab, ncount=None):
         c2.markdown(f"<div style='container-type:inline-size;width:100%'><div style='display:grid;"
                     f"grid-template-columns:{cols_css};column-gap:.5rem;align-items:center;{fs};{deco}'>{out}</div></div>",
                     unsafe_allow_html=True)
-        grid_meta = not done
+        grid_meta = True          # no extra "Completed 03 Dec, 11:42 AM · took 5 days" line under the row
     else:
         c2.markdown(f"~~{label}~~" if done else label)
     meta = when_text(it)
