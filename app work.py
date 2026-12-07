@@ -878,7 +878,7 @@ def render_item(it, tab, ncount=None):
             widths_ch = [max(em_w(c["key"], min(DUAL_CAP[c["key"]], max(len(c["text"]), 22 if c["key"] == "update" else 4))), hdr_need(c["label"])) for c in cells]
         CELL = "font-weight:600;line-height:1.35;white-space:nowrap"
         CELL_WRAP = "font-weight:600;line-height:1.35;white-space:normal;overflow-wrap:normal;word-break:normal"
-        deco = "text-decoration:line-through;opacity:.6;" if done else ""
+        deco = ""          # completed works look exactly like the others (no strike-through, no fading)
         out = ""
         for c in cells:
             inner = html.escape(c["text"]) if c["text"] else "—"
