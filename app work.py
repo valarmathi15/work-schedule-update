@@ -96,6 +96,8 @@ CREATE TABLE IF NOT EXISTS daily_log(day TEXT, daily_id INTEGER, PRIMARY KEY(day
 CREATE TABLE IF NOT EXISTS log(
     id SERIAL PRIMARY KEY, ts TEXT, item_id INTEGER, tab TEXT, title TEXT, action TEXT, detail TEXT, owner TEXT);
 CREATE TABLE IF NOT EXISTS employees(name TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS sakthi_notes(
+    id SERIAL PRIMARY KEY, cat TEXT, title TEXT, source TEXT, body TEXT, created_at TEXT, updated_at TEXT);
 """
 
 
@@ -192,6 +194,10 @@ def conn():
         """
     )
     c.executescript("CREATE TABLE IF NOT EXISTS employees(name TEXT PRIMARY KEY);")
+    c.executescript(
+        """CREATE TABLE IF NOT EXISTS sakthi_notes(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, cat TEXT, title TEXT, source TEXT, body TEXT,
+            created_at TEXT, updated_at TEXT);""")
     for t in ("items", "daily", "log"):
         if "owner" not in [r[1] for r in c.execute(f"PRAGMA table_info({t})")]:
             c.execute(f"ALTER TABLE {t} ADD COLUMN owner TEXT")
@@ -232,11 +238,12 @@ def now():
 
 
 TEAM = "👥 Team overview"
+SAKTHI = "📒 Sakthi notes"
 
 
 def emp():
     v = st.session_state.get("view")
-    return None if v == TEAM else v
+    return None if v in (TEAM, SAKTHI) else v
 
 
 # ---------- admin access ----------
@@ -1672,6 +1679,68 @@ def team_overview(employees):
         st.caption("Nothing completed yet.")
 
 
+# ---------- Sakthi notes ----------
+SK_CATS = {
+    "Learning": dict(icon="📚", src="Topic / source (optional)", ph="What did you learn today? Key points, formulas, examples..."),
+    "Improvisation": dict(icon="🚀", src="Area to improve (optional)", ph="What went wrong or can be better? What will you do differently next time?"),
+    "Online notes": dict(icon="🌐", src="Link (URL)", ph="Notes from a website, video, course, article..."),
+    "Offline notes": dict(icon="📝", src="Source (book, class, meeting, person)", ph="Notes from a book, class, meeting, call or handwritten page..."),
+}
+
+
+def _sk_key(cat):
+    return cat.lower().replace(" ", "_")
+
+
+def sakthi_notes():
+    st.title("📒 Sakthi notes")
+    st.caption("Learning, improvement ideas, and your online / offline notes in one place.")
+    counts = {r["cat"]: r["n"] for r in q("SELECT cat, COUNT(*) n FROM sakthi_notes GROUP BY cat")}
+    cat = st.radio("Notes", list(SK_CATS), horizontal=True, key="sk_cat", label_visibility="collapsed",
+                   format_func=lambda c: f"{SK_CATS[c]['icon']} {c}  ·  {counts.get(c, 0)}")
+    cfg, k = SK_CATS[cat], _sk_key(cat)
+
+    with st.expander(f"➕ Add to {cat}", expanded=counts.get(cat, 0) == 0):
+        with st.form(f"sk_add_{k}", clear_on_submit=True):
+            title = st.text_input("Title")
+            source = st.text_input(cfg["src"])
+            body = st.text_area("Note", placeholder=cfg["ph"], height=160)
+            if st.form_submit_button("Save note", type="primary"):
+                if title.strip() or body.strip():
+                    x("INSERT INTO sakthi_notes(cat,title,source,body,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                      (cat, title.strip() or "(untitled)", source.strip(), body.strip(), now(), now()))
+                    st.success("Saved.")
+                else:
+                    st.warning("Write a title or a note first.")
+
+    find = st.text_input("Search in " + cat, key=f"sk_find_{k}", placeholder="type a word...")
+    rows = q("SELECT * FROM sakthi_notes WHERE cat=? ORDER BY id DESC", (cat,))
+    if find.strip():
+        f = find.strip().lower()
+        rows = [r for r in rows if f in f"{r['title']} {r['source']} {r['body']}".lower()]
+    if not rows:
+        st.caption("No notes here yet." if not find.strip() else "No matching notes.")
+        return
+    for r in rows:
+        with st.expander(f"{r['title']}  ·  {fmt_dt(r['created_at'])}"):
+            src = (r["source"] or "").strip()
+            if src:
+                st.markdown(f"🔗 [{src}]({src})" if src.lower().startswith(("http://", "https://")) else f"📎 {src}")
+            st.markdown(r["body"] or "")
+            with st.form(f"sk_edit_{r['id']}"):
+                nt = st.text_input("Title", value=r["title"] or "")
+                ns = st.text_input(cfg["src"], value=r["source"] or "")
+                nb = st.text_area("Note", value=r["body"] or "", height=160)
+                c1, c2, _ = st.columns([0.2, 0.2, 0.6])
+                if c1.form_submit_button("Save changes"):
+                    x("UPDATE sakthi_notes SET title=?, source=?, body=?, updated_at=? WHERE id=?",
+                      (nt.strip() or "(untitled)", ns.strip(), nb.strip(), now(), r["id"]))
+                    st.rerun()
+                if c2.form_submit_button("🗑 Delete"):
+                    x("DELETE FROM sakthi_notes WHERE id=?", (r["id"],))
+                    st.rerun()
+
+
 # ---------- page ----------
 def add_emp():
     name = " ".join(st.session_state["new_emp"].split())
@@ -1699,7 +1768,7 @@ with st.sidebar:
     st.header("Team")
     st.text_input("➕ Add employee: type name, press Enter", key="new_emp", on_change=add_emp)
     employees = [r["name"] for r in q("SELECT name FROM employees ORDER BY name")]
-    options = [TEAM] + employees
+    options = [TEAM, SAKTHI] + employees
     # The chosen employee is kept in "view" and in the page link (?emp=name), so a changing open-count
     # or a reconnect can never jump back to the first employee.
     want = st.session_state.get("view") or st.query_params.get("emp")
@@ -1708,7 +1777,7 @@ with st.sidebar:
     open_cnt = {r["owner"]: r["n"] for r in q(
         "SELECT owner, COUNT(*) n FROM items WHERE done_at IS NULL GROUP BY owner")}
     picked = st.radio("Click a name to open their work schedule", options, index=options.index(want), key="view_w",
-                      format_func=lambda o: o if o == TEAM else f"{o}  ·  {open_cnt.get(o, 0)} open")
+                      format_func=lambda o: o if o in (TEAM, SAKTHI) else f"{o}  ·  {open_cnt.get(o, 0)} open")
     st.session_state["view"] = picked
     if st.query_params.get("emp") != picked:
         st.query_params["emp"] = picked
@@ -1723,7 +1792,7 @@ with st.sidebar:
     else:
         st.warning("Admin password not set. Add ADMIN_PASSWORD in Streamlit Secrets, "
                    "otherwise nobody can delete or reassign tasks.")
-    mode = "Team overview" if picked == TEAM else "Employee work"
+    mode = "Team overview" if picked == TEAM else "Sakthi notes" if picked == SAKTHI else "Employee work"
     search = st.text_input("Search tabs") if mode == "Employee work" else ""
     if DB_URL:
         st.success("✅ Permanent database connected. Data will not be lost.")
@@ -1742,6 +1811,8 @@ if mode == "Team overview":
     excel_icon(_dl)
     st.caption(today_ist().strftime("%A, %d %B %Y"))
     team_overview(employees)
+elif mode == "Sakthi notes":
+    sakthi_notes()
 else:
     st.markdown(f"<div style='font-size:1.5rem;font-weight:700;line-height:1.2'>Work Tracker · {html.escape(emp())} "
                 f"<span style='font-size:.85rem;font-weight:400;opacity:.6'>· {today_ist().strftime('%A, %d %B %Y')}</span></div>",
