@@ -349,6 +349,12 @@ def on_step_save(i):
     step_at = now() if (step and step != old_step) else it["step_at"]
     x("UPDATE items SET status=?, stage=?, step=?, step_at=? WHERE id=?",
       (new, new_stage, step or None, step_at if step else None, i))
+    if it["tab"] == "exec" and f"tbconf_{i}" in ss:
+        old_c = (it["reason"] or "").replace(CONF_PREFIX, "") or EX_CONF[0]
+        new_c = ss[f"tbconf_{i}"]
+        if new_c != old_c:
+            x("UPDATE items SET reason=? WHERE id=?", (CONF_PREFIX + new_c, i))
+            log(it["tab"], it["title"], "Confirmation changed", f"{old_c} → {new_c}", i)
     if new != it["status"]:
         log(it["tab"], it["title"], "Priority changed" if is_mf else "Status changed",
             f"{LAB.get(it['status'], it['status'])} → {LAB[new]}", i)
@@ -610,6 +616,12 @@ def row_step_box(i, it):
     kst = f"tbstep_{i}"
     if kst not in ss:
         ss[kst] = it["step"] or ""
+    if it["tab"] == "exec":
+        kc = f"tbconf_{i}"
+        cur = (it["reason"] or "").replace(CONF_PREFIX, "")
+        if kc not in ss:
+            ss[kc] = cur if cur in EX_CONF else EX_CONF[0]
+        st.selectbox("Confirmation", EX_CONF, key=kc)
     st.text_input("Step taken: what are they doing now?", key=kst, max_chars=40,
                   placeholder="e.g. Called client, waiting for documents")
     st.button("💾 Save", key=f"tbsave_{i}", type="primary", on_click=on_step_save, args=(i,))
@@ -672,6 +684,9 @@ def dual_cells(it, tab):
         fund, amt = (m2.group(1), m2.group(2)) if m2 else (ttl, "")
         cells = [C("client", "Client", cname), C("id", "ID", cid), C("fund", "Fund", fund), C("amount", "Amount", amt),
                  C("reason", "Reason", why, f"{r_cat} → {r_why}" if r_why else "")]
+    elif tab == "exec":
+        cells = [C("client", "Client", grp), C("task", "Task", ttl),
+                 C("reason", "Confirmation", why or "Need to discuss", "", EX_CONF_COL.get(why or "Need to discuss", ""))]
     else:
         cells = [C("client", "Client", grp), C("task", "Task", ttl),
                  C("reason", "Reason", why, f"{r_cat} → {r_why}" if r_why else "")]
@@ -1189,21 +1204,13 @@ FU_REASONS = {
     "Angel One task": [],
     "Others": [],
 }
-# Execution: same idea, with execution-specific reasons
-EX_REASONS = {
-    "Order status": ["Order not placed", "Order placed", "Partially executed", "Order rejected", "Price / limit not reached"],
-    "Funds / payment": ["Funds not added", "Margin shortfall", "Insufficient balance", "Payment pending"],
-    "Client side": ["Waiting for client confirmation", "Client not reachable", "Client changed the plan"],
-    "Business manager side": ["Waiting for manager approval", "Query raised to manager", "Plan / brokerage change request"],
-    "Others": [],
-}
+# Execution has no Reason: it has a Confirmation instead (saved in the reason column as "Confirmation → ...")
+EX_CONF = ["Need to discuss", "Waiting for client confirmation", "Confirmed"]
+EX_CONF_COL = {"Need to discuss": "#c2410c", "Waiting for client confirmation": "#dc2626", "Confirmed": "#16a34a"}
+CONF_PREFIX = "Confirmation → "
 
 
-def reasons_for(tab):
-    return EX_REASONS if tab == "exec" else FU_REASONS
-
-
-FU_ROW_KEYS = ("_task_", "_cat_", "_reason_", "_other_")
+FU_ROW_KEYS = ("_task_", "_cat_", "_reason_", "_other_", "_conf_")
 
 
 def _mt_reset(tab):
@@ -1241,6 +1248,9 @@ def on_mt_add(tab):
         if not task:
             ss[f"{tab}_err"] = tag + "Task / plan type pannunga."
             return
+        if tab == "exec":
+            tasks.append((task, CONF_PREFIX + ss.get(f"{tab}_conf_{n}", EX_CONF[0])))
+            continue
         if cat == "(select)":
             ss[f"{tab}_err"] = tag + "Category select pannunga."
             return
@@ -1286,12 +1296,15 @@ def multi_add_form(tab, btn=None):
             with st.container(border=True):
                 st.text_input(f"Task / plan {n + 1}" if rows > 1 else "Task / plan", key=f"{tab}_task_{n}", placeholder=cfg["ph"])
                 c1, c2 = st.columns(2)
-                c1.selectbox("Category", ["(select)"] + list(reasons_for(tab)), key=f"{tab}_cat_{n}")
+                if tab == "exec":
+                    c1.selectbox("Confirmation", EX_CONF, key=f"{tab}_conf_{n}")
+                    continue
+                c1.selectbox("Category", ["(select)"] + list(FU_REASONS), key=f"{tab}_cat_{n}")
                 cat = ss.get(f"{tab}_cat_{n}", "(select)")
                 if cat in FU_TYPED:
                     c2.text_input("Reason (type here)", key=f"{tab}_other_{n}", placeholder="Type the reason")
                 elif cat != "(select)":
-                    names = reasons_for(tab)[cat]
+                    names = FU_REASONS[cat]
                     if ss.get(f"{tab}_reason_{n}") not in names:
                         ss[f"{tab}_reason_{n}"] = "(select)"
                     c2.selectbox("Reason", ["(select)"] + names, key=f"{tab}_reason_{n}")
@@ -1318,7 +1331,7 @@ def reason_filter(tab, rows, hist, c1, c2, extra=None):
         cat, _, rr = (split_reason(r)[1] or "").partition(" → ")
         return cat, rr
 
-    cfg_cats = list(MF_REASONS if tab == "mf" else reasons_for(tab))
+    cfg_cats = list(MF_REASONS if tab == "mf" else FU_REASONS)
     found = {parts(r)[0] for r in rows + hist if parts(r)[0]}
     extra = extra or {}
     cats = ["All"] + [k for k in extra if k != "All"] + cfg_cats + sorted(found - set(cfg_cats))
@@ -1598,7 +1611,10 @@ def export_excel():
                     row["Due"] = tag + d_(r["due"])
                 else:
                     row["Due"] = ""
-                row["Reason"] = (rsn or "").replace(" → ", " → ")
+                if t == "exec":
+                    row["Confirmation"] = (rsn or "").partition(" → ")[2] or "Need to discuss"
+                else:
+                    row["Reason"] = (rsn or "").replace(" → ", " → ")
                 row["Latest step"] = (r["step"] + (f"  ({dt_(r['step_at'])})" if r["step_at"] else "")) if r["step"] else ""
                 row["Notes"] = "\n".join(f"{k}. {dt_(x_['ts'])} – {x_['text']}" for k, x_ in enumerate(notes_by.get(r["id"], []), 1))
                 row["Added"] = d_(r["added"])
@@ -1610,7 +1626,7 @@ def export_excel():
             df.to_excel(w, sheet_name=cfg["nav"], index=False)
             heads = list(df.columns)
             wd = {"No.": 5, "Employee": 12, "Work": 52, "Priority": 12, "Stage": 18, "Status": 18, "Days": 16,
-                  "Due": 24, "Reason": 44, "Latest step": 44, "Notes": 48, "Added": 13, "Completed on": 20}
+                  "Due": 24, "Reason": 44, "Confirmation": 30, "Latest step": 44, "Notes": 48, "Added": 13, "Completed on": 20}
             ws_ = w.sheets[cfg["nav"]]
             style_sheet(ws_, [wd.get(h, 12) for h in heads], {"Priority": PRI_FILL, "Stage": STG_FILL})
             for row in ws_.iter_rows(min_row=2):
@@ -1956,6 +1972,12 @@ def _migrate_once():
     # Execution now works like Follow-ups: old Planned / Pending / Order placed -> Priority 2 + New / Waiting / In progress
     x("UPDATE items SET stage=CASE status WHEN 'pending' THEN 'waiting' WHEN 'placed' THEN 'progress' ELSE 'new' END, "
       "status='p2' WHERE tab='exec' AND status IN ('open','pending','placed')")
+    # Execution: the old Reason is gone. Keep its text inside the task, and start every item at "Need to discuss"
+    for r in q("SELECT id, title, reason FROM items WHERE tab='exec' AND (reason IS NULL OR reason NOT LIKE 'Confirmation%')"):
+        ttl, rsn = split_reason(r)
+        rr = (rsn or "").partition(" → ")[2] or (rsn or "")
+        new_title = ttl + (" - " + rr if rr and rr not in ttl else "")
+        x("UPDATE items SET title=?, reason=? WHERE id=?", (new_title, CONF_PREFIX + EX_CONF[0], r["id"]))
     return True
 
 
