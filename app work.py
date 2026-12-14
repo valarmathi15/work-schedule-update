@@ -29,12 +29,13 @@ CFG = {
     "follow": dict(nav="Follow-ups", tag="Client (optional)", ph="Follow-up, e.g. Send insurance document",
                    statuses=["p1", "p2", "p3"]),
     "exec": dict(nav="Execution", tag="Client", ph="Plan, e.g. Buy silver 5k weekly",
-                 statuses=["open", "pending", "placed"]),
+                 statuses=["p1", "p2", "p3"]),
     "mf": dict(nav="Mutual funds", tag="Client", ph="Status or action, e.g. SIP missed, informed",
                statuses=["p1", "p2", "p3"]),
 }
 THIN_HR = "<hr style='margin:.15rem 0;border:0;border-top:1px solid rgba(128,128,128,.25)'>"
-DUAL = ("mf", "follow")  # tabs with Priority 1/2/3 (status col) + New/In progress/Waiting (stage col)
+DUAL = ("mf", "follow", "exec")  # tabs with Priority 1/2/3 (status col) + New/In progress/Waiting (stage col)
+LIGHT = ("follow", "exec")       # same row layout as Follow-ups: Client | Task | Reason | Priority | Due ...
 MF_STAGES = ["new", "progress", "waiting"]  # Mutual funds: status, kept separate from its priority
 LAB = {"open": "Planned", "pending": "Pending", "placed": "Order placed", "future": "Future",
        "talk": "In talks", "new": "New", "incomplete": "Incomplete",
@@ -785,7 +786,8 @@ def dual_layout(widths_em, keys, mins=None):
 
 
 HF_KEYS = {"mf": ["client", "id", "fund", "amount", "reason", "priority", "due", "days", "poc", "status", "update"],
-           "follow": ["client", "task", "reason", "priority", "due", "days", "poc", "status", "update"]}
+           "follow": ["client", "task", "reason", "priority", "due", "days", "poc", "status", "update"],
+           "exec": ["client", "task", "reason", "priority", "due", "days", "poc", "status", "update"]}
 HF_ORDER = {"priority": ["Priority 1", "Priority 2", "Priority 3"],
             "due": ["Overdue", "Past due", "Due today", "On track", "No due date", "Completed"],
             "days": ["0-2 days", "3-7 days", "8+ days"],
@@ -833,7 +835,7 @@ def clear_hfilters(tab):
 
 def render_dual_header(tab, all_items):
     """Client | ID | Fund | ... written ONCE above the rows; every title is also a filter (click it)."""
-    pool = [x for x in all_items if tab == "follow" or x["grp"]]
+    pool = [x for x in all_items if tab in LIGHT or x["grp"]]
     if tab not in DUAL or not pool:
         return
     ss = st.session_state
@@ -899,7 +901,7 @@ def render_item(it, tab, ncount=None):
     if it["kind"] and it["kind"] != "Project":
         label += f" _({it['kind']})_"
     grid_meta = False
-    if tab in DUAL and (tab == "follow" or it["grp"]):
+    if tab in DUAL and (tab in LIGHT or it["grp"]):
         # Mutual funds / Follow-ups: ONE line per work, nothing wrapped, nothing hidden
         cells, widths_ch = dual_cells(it, tab), COLW.get(tab)
         if not widths_ch or len(widths_ch) != len(cells):
@@ -1173,7 +1175,7 @@ def mf_add_form(btn=None):
             st.error(ss["mf_err"])
 
 
-MULTI_TABS = ("follow",)
+MULTI_TABS = ("follow", "exec")
 
 # Follow-ups: category -> reasons. Edit these lists to change the dropdown.
 # "Angel One task" and "Others" have no list: the reason is typed.
@@ -1187,6 +1189,20 @@ FU_REASONS = {
     "Angel One task": [],
     "Others": [],
 }
+# Execution: same idea, with execution-specific reasons
+EX_REASONS = {
+    "Order status": ["Order not placed", "Order placed", "Partially executed", "Order rejected", "Price / limit not reached"],
+    "Funds / payment": ["Funds not added", "Margin shortfall", "Insufficient balance", "Payment pending"],
+    "Client side": ["Waiting for client confirmation", "Client not reachable", "Client changed the plan"],
+    "Business manager side": ["Waiting for manager approval", "Query raised to manager", "Plan / brokerage change request"],
+    "Others": [],
+}
+
+
+def reasons_for(tab):
+    return EX_REASONS if tab == "exec" else FU_REASONS
+
+
 FU_ROW_KEYS = ("_task_", "_cat_", "_reason_", "_other_")
 
 
@@ -1270,12 +1286,12 @@ def multi_add_form(tab, btn=None):
             with st.container(border=True):
                 st.text_input(f"Task / plan {n + 1}" if rows > 1 else "Task / plan", key=f"{tab}_task_{n}", placeholder=cfg["ph"])
                 c1, c2 = st.columns(2)
-                c1.selectbox("Category", ["(select)"] + list(FU_REASONS), key=f"{tab}_cat_{n}")
+                c1.selectbox("Category", ["(select)"] + list(reasons_for(tab)), key=f"{tab}_cat_{n}")
                 cat = ss.get(f"{tab}_cat_{n}", "(select)")
                 if cat in FU_TYPED:
                     c2.text_input("Reason (type here)", key=f"{tab}_other_{n}", placeholder="Type the reason")
                 elif cat != "(select)":
-                    names = FU_REASONS[cat]
+                    names = reasons_for(tab)[cat]
                     if ss.get(f"{tab}_reason_{n}") not in names:
                         ss[f"{tab}_reason_{n}"] = "(select)"
                     c2.selectbox("Reason", ["(select)"] + names, key=f"{tab}_reason_{n}")
@@ -1302,7 +1318,7 @@ def reason_filter(tab, rows, hist, c1, c2, extra=None):
         cat, _, rr = (split_reason(r)[1] or "").partition(" → ")
         return cat, rr
 
-    cfg_cats = list(MF_REASONS if tab == "mf" else FU_REASONS)
+    cfg_cats = list(MF_REASONS if tab == "mf" else reasons_for(tab))
     found = {parts(r)[0] for r in rows + hist if parts(r)[0]}
     extra = extra or {}
     cats = ["All"] + [k for k in extra if k != "All"] + cfg_cats + sorted(found - set(cfg_cats))
@@ -1324,7 +1340,7 @@ def reason_filter(tab, rows, hist, c1, c2, extra=None):
 
 def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
     cfg = CFG[tab]
-    has_reasons = tab in ("mf", "follow")
+    has_reasons = tab in ("mf", "follow", "exec")
     if has_reasons:  # Add item button with the reason filter right beside it
         if top_slot is not None:      # Add item button sits up on the section row
             bcol, tcol = top_slot, st.container()
@@ -1432,7 +1448,7 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
         else:
             st.caption("Nothing completed yet. Tick an item and it moves here with the added date, completed date and days taken.")
 
-    if tab in ("mf", "follow"):  # finished works appear when "Completed" is ticked in the Status filter
+    if tab in ("mf", "follow", "exec"):  # finished works appear when "Completed" is ticked in the Status filter
         show_open()
     else:
         show_open()
@@ -1448,7 +1464,7 @@ def overview():
     m[0].metric("Open work items", open_n("work", "AND status!='future'"))
     m[1].metric("Client follow-ups open", open_n("follow"))
     m[2].metric("Execution plans active", open_n("exec"))
-    m[3].metric("Waiting on action", open_n("exec", "AND status='pending'"))
+    m[3].metric("Waiting on action", open_n("exec", "AND stage='waiting'"))
     m[4].metric("Mutual fund items open", open_n("mf"))
     m[5].metric("Avg days to finish", f"{avg:.1f}" if avg is not None else "–")
 
@@ -1937,6 +1953,9 @@ def _migrate_once():
     x("UPDATE items SET status='progress' WHERE tab='follow' AND status='talk'")  # "In talks" was removed
     # Follow-ups now have Priority 1/2/3 like Mutual funds: old New / In progress / Waiting move to the stage, priority 2
     x("UPDATE items SET stage=status, status='p2' WHERE tab='follow' AND status IN ('new','progress','waiting')")
+    # Execution now works like Follow-ups: old Planned / Pending / Order placed -> Priority 2 + New / Waiting / In progress
+    x("UPDATE items SET stage=CASE status WHEN 'pending' THEN 'waiting' WHEN 'placed' THEN 'progress' ELSE 'new' END, "
+      "status='p2' WHERE tab='exec' AND status IN ('open','pending','placed')")
     return True
 
 
