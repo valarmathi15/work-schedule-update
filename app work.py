@@ -1736,74 +1736,187 @@ def _sk_save(cat, k, has_src):
     st.session_state[f"sk_msg_{k}"] = "✅ Saved."
 
 
+def _sk_toggle(key, i):
+    ss = st.session_state
+    ss[key] = None if ss.get(key) == i else i
+    other = "sk_del" if key == "sk_edit" else "sk_edit"
+    ss[other] = None
+
+
+def _sk_cancel():
+    st.session_state["sk_del"] = None
+
+
+def _sk_do_del(i):
+    x("DELETE FROM sakthi_notes WHERE id=?", (i,))
+    st.session_state["sk_del"] = None
+
+
+def _sk_toggle_add():
+    st.session_state["sk_show"] = not st.session_state.get("sk_show", False)
+
+
+def _sk_ul(pts):
+    return "<ul style='margin:0;padding-left:1.1rem'>" + "".join(f"<li>{html.escape(p)}</li>" for p in pts) + "</ul>"
+
+
+def export_sakthi_excel():
+    """Neat Excel: one sheet per section, columns Date | Topic | Points | Source."""
+    import math
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    wb = Workbook()
+    wb.remove(wb.active)
+    thin = Side(style="thin", color="D1D5DB")
+    box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    for cat in SK_CATS:
+        ws = wb.create_sheet(cat[:31])
+        ws.append(["Date", "Topic", "Points", "Link / Source"])
+        for c in ws[1]:
+            c.font = Font(bold=True, color="FFFFFF")
+            c.fill = PatternFill("solid", fgColor="1F2937")
+            c.alignment = Alignment(vertical="center", horizontal="left")
+            c.border = box
+        for r in q("SELECT * FROM sakthi_notes WHERE cat=? ORDER BY created_at DESC, id DESC", (cat,)):
+            pts = _sk_points(r["body"])
+            ws.append([_sk_date(r["created_at"]), r["title"], "\n".join("• " + p for p in pts), r["source"] or ""])
+            row = ws.max_row
+            for c in ws[row]:
+                c.alignment = Alignment(wrap_text=True, vertical="top")
+                c.border = box
+            ws.cell(row, 2).font = Font(bold=True)
+            ws.row_dimensions[row].height = max(18, 15 * max(1, sum(math.ceil((len(p) + 2) / 75) for p in pts)))
+        for col, w in zip("ABCD", (14, 30, 80, 35)):
+            ws.column_dimensions[col].width = w
+        ws.freeze_panes = "A2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def sk_excel_icon(slot):
+    if st.session_state.get("sk_xl_ready"):
+        slot.download_button("⬇", export_sakthi_excel(), file_name="sakthi_notes.xlsx", type="primary", key="sk_xl_dl",
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            on_click=lambda: st.session_state.update({"sk_xl_ready": False}),
+                            help="Excel is ready: click to download", use_container_width=True)
+    else:
+        slot.button("⬇", key="sk_xl_prep", help="Download all notes as Excel (click, then click the ⬇ again)",
+                    use_container_width=True, on_click=lambda: st.session_state.update({"sk_xl_ready": True}))
+
+
+SK_W = [0.9, 2.0, 5.0, 2.0, 0.9]
+
+
 def sakthi_notes():
-    st.title("📒 Sakthi notes")
-    st.caption("Learning, improvement ideas, and your online / offline notes in one place.")
+    st.markdown(f"<div style='font-size:1.5rem;font-weight:700;line-height:1.2'>Sakthi notes "
+                f"<span style='font-size:.85rem;font-weight:400;opacity:.6'>· {today_ist().strftime('%A, %d %B %Y')}</span></div>",
+                unsafe_allow_html=True)
+    st.markdown("""<style>
+    .block-container{padding-top:2.2rem!important;padding-bottom:1rem!important;padding-left:1.2rem!important;padding-right:1.2rem!important;max-width:100%!important}
+    [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"]{gap:.45rem}
+    .st-key-sk_tbl [data-testid="stVerticalBlock"]{gap:.15rem}
+    .st-key-sk_tbl .skc{font-size:.88rem;line-height:1.35}
+    .st-key-sk_tbl .skh{font-size:.72rem;font-weight:700;opacity:.7;text-transform:uppercase;letter-spacing:.05em}
+    .st-key-sk_tbl [class*="st-key-sk_e_"] button,.st-key-sk_tbl [class*="st-key-sk_d_"] button,
+    .st-key-sk_tbl [class*="st-key-sk_y_"] button,.st-key-sk_tbl [class*="st-key-sk_n_"] button{
+        border:0;background:transparent;box-shadow:none;padding:0 .2rem;min-height:1.6rem}
+    .st-key-sk_tbl [class*="st-key-sk_e_"] button:hover,.st-key-sk_tbl [class*="st-key-sk_d_"] button:hover{background:rgba(128,128,128,.15)}
+    </style>""", unsafe_allow_html=True)
+
     counts = {r["cat"]: r["n"] for r in q("SELECT cat, COUNT(*) n FROM sakthi_notes GROUP BY cat")}
-    cat = st.radio("Notes", list(SK_CATS), horizontal=True, key="sk_cat", label_visibility="collapsed",
-                   format_func=lambda c: f"{SK_CATS[c]['icon']} {c}  ·  {counts.get(c, 0)}")
+    ss = st.session_state
+    nav_c, add_c, dl_c = st.columns([0.68, 0.16, 0.06], vertical_alignment="center")
+    with nav_c:
+        cat = st.radio("Notes", list(SK_CATS), horizontal=True, key="sk_cat", label_visibility="collapsed",
+                       format_func=lambda c: f"{c} · {counts.get(c, 0)}")
     cfg, k = SK_CATS[cat], _sk_key(cat)
     has_src = bool(cfg["src"])
+    add_c.button("✖ Close" if ss.get("sk_show") else "➕ Add note", key="sk_toggle_add", on_click=_sk_toggle_add)
+    sk_excel_icon(dl_c)
 
-    gk, nk = f"sk_gen_{k}", f"sk_n_{k}"
-    g = st.session_state.setdefault(gk, 0)
-    n = st.session_state.setdefault(nk, 3)
-    with st.expander(f"➕ Add to {cat}", expanded=True):
-        c1, c2 = st.columns([0.25, 0.75])
-        c1.date_input("Date", value=today_ist(), key=f"sk_d_{k}_{g}", format="DD/MM/YYYY")
-        c2.text_input("Topic", key=f"sk_t_{k}_{g}", placeholder="Topic heading")
-        if has_src:
-            st.text_input(cfg["src"], key=f"sk_s_{k}_{g}")
-        st.markdown("**Points**")
-        for i in range(n):
-            st.text_input(f"Point {i + 1}", key=f"sk_p_{k}_{g}_{i}", placeholder=f"Point {i + 1}",
-                          label_visibility="collapsed")
-        b1, b2, b3, _ = st.columns([0.2, 0.2, 0.2, 0.4])
-        b1.button("➕ Add point", key=f"sk_more_{k}", on_click=_sk_more, args=(nk, n))
-        b2.button("➖ Remove last", key=f"sk_less_{k}", on_click=_sk_less, args=(nk, n), disabled=n <= 1)
-        b3.button("💾 Save note", key=f"sk_save_{k}", type="primary", on_click=_sk_save, args=(cat, k, has_src))
-        msg = st.session_state.pop(f"sk_msg_{k}", None)
-        if msg:
-            (st.success if msg.startswith("✅") else st.warning)(msg)
+    if ss.get("sk_show"):
+        gk, nk = f"sk_gen_{k}", f"sk_n_{k}"
+        g = ss.setdefault(gk, 0)
+        n = ss.setdefault(nk, 3)
+        with st.container(border=True):
+            c1, c2 = st.columns([0.25, 0.75])
+            c1.date_input("Date", value=today_ist(), key=f"sk_d_{k}_{g}", format="DD/MM/YYYY")
+            c2.text_input("Topic", key=f"sk_t_{k}_{g}", placeholder="Topic heading")
+            if has_src:
+                st.text_input(cfg["src"], key=f"sk_s_{k}_{g}")
+            st.markdown("**Points**")
+            for i in range(n):
+                st.text_input(f"Point {i + 1}", key=f"sk_p_{k}_{g}_{i}", placeholder=f"Point {i + 1}",
+                              label_visibility="collapsed")
+            b1, b2, b3, _ = st.columns([0.2, 0.2, 0.2, 0.4])
+            b1.button("➕ Add point", key=f"sk_more_{k}", on_click=_sk_more, args=(nk, n))
+            b2.button("➖ Remove last", key=f"sk_less_{k}", on_click=_sk_less, args=(nk, n), disabled=n <= 1)
+            b3.button("💾 Save note", key=f"sk_save_{k}", type="primary", on_click=_sk_save, args=(cat, k, has_src))
+            msg = ss.pop(f"sk_msg_{k}", None)
+            if msg:
+                (st.success if msg.startswith("✅") else st.warning)(msg)
 
-    find = st.text_input("Search in " + cat, key=f"sk_find_{k}", placeholder="type a word...")
+    sc, _ = st.columns([0.3, 0.7])
+    find = sc.text_input("Search", key=f"sk_find_{k}", placeholder="🔍 Search in " + cat, label_visibility="collapsed")
     rows = q("SELECT * FROM sakthi_notes WHERE cat=? ORDER BY created_at DESC, id DESC", (cat,))
     if find.strip():
         f = find.strip().lower()
         rows = [r for r in rows if f in f"{r['title']} {r['source']} {r['body']}".lower()]
     if not rows:
-        st.caption("No notes here yet." if not find.strip() else "No matching notes.")
+        st.caption("No notes here yet. Click ➕ Add note." if not find.strip() else "No matching notes.")
         return
-    for r in rows:
-        with st.container(border=True):
-            st.markdown(f"<span style='opacity:.65;font-size:.85rem'>📅 {_sk_date(r['created_at'])}</span>",
-                        unsafe_allow_html=True)
-            st.markdown(f"#### {r['title']}")
-            src = (r["source"] or "").strip()
-            if src:
-                st.markdown(f"🔗 [{src}]({src})" if src.lower().startswith(("http://", "https://")) else f"📎 {src}")
+
+    src_label = "Link" if cat == "Online notes" else "Source"
+    with st.container(key="sk_tbl"):
+        hc = st.columns(SK_W)
+        for col, lab in zip(hc, ["Date", "Topic", "Points", src_label if has_src else "", ""]):
+            col.markdown(f"<div class='skh'>{lab}</div>", unsafe_allow_html=True)
+        for r in rows:
+            rid = r["id"]
+            st.markdown(THIN_HR, unsafe_allow_html=True)
+            c = st.columns(SK_W)
+            c[0].markdown(f"<div class='skc' style='opacity:.8'>{_sk_date(r['created_at'])}</div>", unsafe_allow_html=True)
+            c[1].markdown(f"<div class='skc'><b>{html.escape(r['title'] or '')}</b></div>", unsafe_allow_html=True)
             pts = _sk_points(r["body"])
-            if pts:
-                st.markdown("\n".join(f"- {p}" for p in pts))
-            with st.expander("✏️ Edit / delete"):
-                with st.form(f"sk_edit_{r['id']}"):
-                    try:
-                        dv = date.fromisoformat((r["created_at"] or "")[:10])
-                    except Exception:
-                        dv = today_ist()
-                    e1, e2 = st.columns([0.25, 0.75])
-                    nd = e1.date_input("Date", value=dv, format="DD/MM/YYYY")
-                    nt = e2.text_input("Topic", value=r["title"] or "")
-                    ns = st.text_input(cfg["src"], value=r["source"] or "") if has_src else (r["source"] or "")
-                    nb = st.text_area("Points (one point per line)", value="\n".join(pts), height=160)
-                    f1, f2, _ = st.columns([0.2, 0.2, 0.6])
-                    if f1.form_submit_button("Save changes"):
-                        x("UPDATE sakthi_notes SET title=?, source=?, body=?, created_at=?, updated_at=? WHERE id=?",
-                          (nt.strip() or "(no topic)", (ns or "").strip(), "\n".join(_sk_points(nb)), nd.isoformat(), now(), r["id"]))
-                        st.rerun()
-                    if f2.form_submit_button("🗑 Delete"):
-                        x("DELETE FROM sakthi_notes WHERE id=?", (r["id"],))
-                        st.rerun()
+            c[2].markdown(f"<div class='skc'>{_sk_ul(pts) if pts else '—'}</div>", unsafe_allow_html=True)
+            src = (r["source"] or "").strip()
+            if has_src:
+                if not src:
+                    shown = "—"
+                elif src.lower().startswith(("http://", "https://")):
+                    shown = f"<a href='{html.escape(src, quote=True)}' target='_blank'>{html.escape(src[:40])}{'…' if len(src) > 40 else ''}</a>"
+                else:
+                    shown = html.escape(src)
+                c[3].markdown(f"<div class='skc'>{shown}</div>", unsafe_allow_html=True)
+            a1, a2 = c[4].columns(2)
+            if ss.get("sk_del") == rid:
+                a1.button("✔", key=f"sk_y_{rid}", help="Yes, delete this note", on_click=_sk_do_del, args=(rid,))
+                a2.button("✖", key=f"sk_n_{rid}", help="Keep it", on_click=_sk_cancel)
+            else:
+                a1.button("✏️", key=f"sk_e_{rid}", help="Edit", on_click=_sk_toggle, args=("sk_edit", rid))
+                a2.button("🗑", key=f"sk_d_{rid}", help="Delete", on_click=_sk_toggle, args=("sk_del", rid))
+            if ss.get("sk_edit") == rid:
+                with st.container(border=True):
+                    with st.form(f"sk_edit_{rid}"):
+                        try:
+                            dv = date.fromisoformat((r["created_at"] or "")[:10])
+                        except Exception:
+                            dv = today_ist()
+                        e1, e2 = st.columns([0.25, 0.75])
+                        nd = e1.date_input("Date", value=dv, format="DD/MM/YYYY")
+                        nt = e2.text_input("Topic", value=r["title"] or "")
+                        ns = st.text_input(cfg["src"], value=r["source"] or "") if has_src else (r["source"] or "")
+                        nb = st.text_area("Points (one point per line)", value="\n".join(pts), height=160)
+                        f1, f2, _ = st.columns([0.15, 0.15, 0.7])
+                        if f1.form_submit_button("Save", type="primary"):
+                            x("UPDATE sakthi_notes SET title=?, source=?, body=?, created_at=?, updated_at=? WHERE id=?",
+                              (nt.strip() or "(no topic)", (ns or "").strip(), "\n".join(_sk_points(nb)), nd.isoformat(), now(), rid))
+                            ss["sk_edit"] = None
+                            st.rerun()
+                        if f2.form_submit_button("Cancel"):
+                            ss["sk_edit"] = None
+                            st.rerun()
 
 
 # ---------- page ----------
