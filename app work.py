@@ -34,8 +34,8 @@ CFG = {
                statuses=["p1", "p2", "p3"]),
 }
 THIN_HR = "<hr style='margin:.15rem 0;border:0;border-top:1px solid rgba(128,128,128,.25)'>"
-DUAL = ("mf", "follow", "exec")  # tabs with Priority 1/2/3 (status col) + New/In progress/Waiting (stage col)
-LIGHT = ("follow", "exec")       # same row layout as Follow-ups: Client | Task | Reason | Priority | Due ...
+DUAL = ("work", "mf", "follow", "exec")  # tabs with Priority 1/2/3 (status col) + New/In progress/Waiting (stage col)
+LIGHT = ("work", "follow", "exec")       # same row layout as Follow-ups: Client | Task | Reason | Priority | Due ...
 EX_FREQ = ["Daily", "Weekly"]            # Execution: is the order placed every day or every week?
 EX_FREQ_COL = {"Daily": "#2563eb", "Weekly": "#7c3aed"}
 MF_STAGES = ["new", "progress", "waiting"]  # Mutual funds: status, kept separate from its priority
@@ -674,11 +674,16 @@ def split_client_id(grp):
 
 COLW = {}  # per tab: column widths (in characters) so every row lines up
 DUAL_CAP = {"client": 60, "id": 14, "fund": 60, "amount": 10, "task": 60, "reason": 60,
-            "priority": 10, "freq": 10, "due": 21, "poc": 24, "days": 9, "status": 20, "update": 36, "old": 40}   # nothing is cut with "..."
+            "priority": 10, "freq": 10, "kind": 10, "due": 21, "poc": 24, "days": 9, "status": 20, "update": 36, "old": 40}   # nothing is cut with "..."
 DUAL_MIN = {"client": 8, "task": 12, "fund": 14, "reason": 12}   # characters   # only these may shrink (with ...), Status never does
 
 
 STEP_HIST = {}   # item id -> [(timestamp, step text), ...] newest first, loaded once per screen
+
+
+def work_points(text):
+    """One line = one point (a bullet typed by hand is removed, so it is not shown twice)."""
+    return [p for p in (re.sub(r"^\s*[•\-\*·]\s*", "", ln).strip() for ln in (text or "").splitlines()) if p]
 
 
 def dual_cells(it, tab):
@@ -690,7 +695,10 @@ def dual_cells(it, tab):
     grp = re.sub(r"\s+", " ", it["grp"] or "").strip()
     C = lambda key, label, text, tip="", color="", fv=None: dict(key=key, label=label, text=text or "", tip=tip, color=color,
                                                                   fv=(text if fv is None else fv) or "")
-    if tab == "mf":
+    if tab == "work":
+        cells = [C("client", "Project", grp), C("task", "Points", "\n".join(work_points(it["title"]))),
+                 C("kind", "Type", it["kind"] or "")]
+    elif tab == "mf":
         cname, cid = split_client_id(grp)
         m2 = re.match(r"^(.*) · (₹[\d,]+)$", ttl)
         fund, amt = (m2.group(1), m2.group(2)) if m2 else (ttl, "")
@@ -704,7 +712,9 @@ def dual_cells(it, tab):
         cells = [C("client", "Client", grp), C("task", "Task", ttl),
                  C("reason", "Reason", why, f"{r_cat} → {r_why}" if r_why else "")]
     pc = {"p1": "#dc2626", "p2": "#c2410c", "p3": "#16a34a"}.get(it["status"], "#6b7280")
-    cells.append(C("priority", "Priority", LAB.get(it["status"], ""), color=pc))
+    if tab == "work":
+        pc = {"incomplete": "#c2410c", "future": "#6b7280"}.get(it["status"], "#6b7280")
+    cells.append(C("priority", "Plan" if tab == "work" else "Priority", LAB.get(it["status"], ""), color=pc))
     # Due is ALWAYS shown: Completed / Overdue / Due today / Due <date> / No due date
     today_d = today_ist()
     if done:
@@ -767,7 +777,7 @@ def dual_cells(it, tab):
 
 COLMIN = {}   # per tab: the longest single word of each flexible column, so a word is never split
 PAST_DUE_DAYS = 2      # 1..2 days after the due date = Past due, more than that = Overdue
-FIXED_KEYS = ("days", "id", "amount", "priority", "due", "poc", "status", "freq")
+FIXED_KEYS = ("days", "id", "amount", "priority", "due", "poc", "status", "freq", "kind")
 
 
 def em_w(key, n):
@@ -793,7 +803,8 @@ def calc_colw(tab, items):
         lw = max((len(w) for c in all_cells for w in c[k]["text"].split()), default=0)
         need = hdr_need(all_cells[0][k]["label"])
         mins.append(0 if key in FIXED_KEYS else max(min(lw, 30) * 0.58 + 0.9, need))
-        longest = max(len(c[k]["text"]) for c in all_cells)
+        longest = max(max((len(ln) for ln in c[k]["text"].split("\n")), default=0) + (2 if tab == "work" and key == "task" else 0)
+                      for c in all_cells)
         if key == "update":
             longest = max(longest, 16)
         out.append(max(em_w(key, min(DUAL_CAP[key], max(longest, 4))), need))
@@ -813,7 +824,8 @@ def dual_layout(widths_em, keys, mins=None):
     return " ".join(tracks), fs
 
 
-HF_KEYS = {"mf": ["client", "id", "fund", "amount", "reason", "priority", "due", "days", "poc", "status", "update"],
+HF_KEYS = {"work": ["client", "kind", "priority", "due", "days", "poc", "status", "update"],
+           "mf": ["client", "id", "fund", "amount", "reason", "priority", "due", "days", "poc", "status", "update"],
            "follow": ["client", "task", "reason", "priority", "due", "days", "poc", "status", "update"],
            "exec": ["client", "task", "reason", "freq", "priority", "due", "days", "poc", "status", "update"]}
 HF_ORDER = {"priority": ["Priority 1", "Priority 2", "Priority 3"], "freq": EX_FREQ,
@@ -894,7 +906,7 @@ def render_dual_header(tab, all_items):
                     col.markdown(f"<div class='dh'>{c['label']}</div>", unsafe_allow_html=True)
                     continue
                 present = {v[k] for v in vals if v.get(k)}
-                order = HF_ORDER.get(k)
+                order = None if (tab == "work" and k == "priority") else HF_ORDER.get(k)
                 opts = [o for o in order if o in present] if order else sorted(present, key=str.lower)
                 wk = f"hf_{tab}_{k}"
                 ss[wk] = [v for v in ss.get(wk, []) if v in opts]
@@ -943,6 +955,10 @@ def render_item(it, tab, ncount=None):
             if c["key"] == "status":
                 inner = f"<span style='color:{c['color']};font-weight:800'>● {html.escape(c['stage'])}</span>"
                 style = CELL_WRAP
+            elif c["key"] == "task" and tab == "work":
+                inner = ("<ul style='margin:0;padding-left:1.1rem'>" + "".join(
+                    f"<li style='margin:0'>{html.escape(cap1(pt))}</li>" for pt in c["text"].split("\n") if pt) + "</ul>")
+                style = CELL_WRAP
             elif c["key"] == "update":
                 inner = (f"<div style='font-weight:700;color:#15803d'>{html.escape(cap1(c['text']))}</div>" if c["text"] else "—")
                 style = CELL_WRAP
@@ -955,7 +971,7 @@ def render_item(it, tab, ncount=None):
                 style = CELL_WRAP + (f";color:{c['color']}" if c.get("color") else "")
             else:
                 style = CELL + (f";color:{c['color']}" if c.get("color") else "")
-            out += (f"<div style='min-width:0'><div style='{style}' title='{html.escape(c['tip'] or c['text'])}'>{inner}</div></div>")
+            out += (f"<div style='min-width:0'><div style='{style}' title='{html.escape(c['tip'] or c['text']).replace(chr(10), '&#10;')}'>{inner}</div></div>")
         cols_css, fs = dual_layout(widths_ch, [c["key"] for c in cells], COLMIN.get(tab) if COLW.get(tab) else None)
         c2.markdown(f"<div style='container-type:inline-size;width:100%'><div style='display:grid;"
                     f"grid-template-columns:{cols_css};column-gap:.5rem;align-items:center;{fs};{deco}'>{out}</div></div>",
@@ -1042,6 +1058,13 @@ def render_item(it, tab, ncount=None):
                               help="Notes for this work" if is_admin() else "Read the notes for this work")
                 with q2.popover("🔄 Status", help="Type the step taken / mark completed", use_container_width=True):
                     row_step_box(i, it)
+            if tab == "work" and not done:
+                with q3.popover("✏️ Points", help="Add / change the points of this project", use_container_width=True):
+                    kp = f"pts_{i}"
+                    if kp not in st.session_state:
+                        st.session_state[kp] = "\n".join(work_points(it["title"]))
+                    st.text_area("Points (oru line = oru point)", key=kp, height=180)
+                    st.button("💾 Save points", key=f"ptsave_{i}", type="primary", on_click=on_points_save, args=(i,))
             if tab == "exec":
                 with q3.popover("📎 Excel", help="Upload / download Excel for this task", use_container_width=True):
                     task_files_box(i)
@@ -1053,7 +1076,7 @@ def render_item(it, tab, ncount=None):
             e1, e2, e3, _sp = st.columns([0.9, 0.8, 0.8, 1.6])
             e1.date_input("Due date", value=date.fromisoformat(it["due"]) if it["due"] else None,
                           key=f"du_{i}", on_change=on_date, args=(i, "due", f"du_{i}"))
-            e2.selectbox("Priority", pris, index=pris.index(it["status"]) if it["status"] in pris else 0,
+            e2.selectbox("Plan" if tab == "work" else "Priority", pris, index=pris.index(it["status"]) if it["status"] in pris else 0,
                          format_func=LAB.get, key=f"pr_{i}", on_change=on_priority, args=(i, f"pr_{i}"))
             if len(names) > 1:
                 e3.selectbox("POC", names, index=names.index(it["owner"]) if it["owner"] in names else 0,
@@ -1438,9 +1461,61 @@ def task_files_box(i):
                      help="Delete this file (admin only)")
 
 
+def on_points_save(i):
+    pts = work_points(st.session_state.get(f"pts_{i}", ""))
+    if not pts:
+        return
+    it = get(i)
+    new = "\n".join(cap1(p) for p in pts)
+    if new != it["title"]:
+        x("UPDATE items SET title=? WHERE id=?", (new, i))
+        log(it["tab"], new, "Points updated", new, i)
+    st.session_state.pop(f"pts_{i}", None)
+
+
+def on_work_add():
+    ss = st.session_state
+    pts = work_points(ss.get("work_points", ""))
+    if not pts:
+        ss["work_err"] = "Oru point-aavadhu type pannunga."
+        return
+    add_item("work", ss.get("work_project", "").strip(), "\n".join(cap1(p) for p in pts), ss["work_kind"],
+             ss["work_status"], ss["work_added"], ss.get("work_due"))
+    for k in ("work_project", "work_points", "work_kind", "work_status", "work_added", "work_due", "work_err"):
+        ss.pop(k, None)
+    ss["work_show"] = False
+    st.toast("Work added")
+
+
+def work_add_form(btn=None):
+    """Work plan add box: one project with many points (Enter = next point, like a Word list)."""
+    ss = st.session_state
+    ss.setdefault("work_show", False)
+
+    def toggle():
+        ss["work_show"] = not ss["work_show"]
+        ss.pop("work_err", None)
+
+    (btn or st).button("✖ Close" if ss["work_show"] else "➕ Add item", key="work_toggle", on_click=toggle)
+    if not ss["work_show"]:
+        return
+    with st.container(border=True):
+        st.text_input(CFG["work"]["tag"], key="work_project")
+        st.text_area("Points (oru line = oru point, adutha point-ku Enter adinga)", key="work_points", height=160,
+                     placeholder="Compare SMA and Cloud strategies\nPrepare the report\nSend it to the client")
+        c = st.columns(4)
+        c[0].selectbox("Status", CFG["work"]["statuses"], format_func=LAB.get, key="work_status")
+        c[1].selectbox("Type", ["Project", "Skill", "Work"], key="work_kind")
+        c[2].date_input("Added date", value=today_ist(), key="work_added")
+        c[3].date_input("Due date (optional)", value=None, key="work_due")
+        st.button("Add", type="primary", key="work_add_btn", on_click=on_work_add)
+        if ss.get("work_err"):
+            st.error(ss["work_err"])
+
+
 def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
     cfg = CFG[tab]
-    has_reasons = tab in ("mf", "follow", "exec")
+    has_reasons = tab in DUAL
     if has_reasons:  # Add item button with the reason filter right beside it
         if top_slot is not None:      # Add item button sits up on the section row
             bcol, tcol = top_slot, st.container()
@@ -1453,17 +1528,7 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
     elif tab in MULTI_TABS:
         multi_add_form(tab, bcol)
     else:
-      with st.form(f"add_{tab}", clear_on_submit=True):
-        a, b = st.columns([1, 3])
-        grp = a.text_input(cfg["tag"])
-        title = b.text_input("Task / plan", placeholder=cfg["ph"])
-        c = st.columns(5)
-        status = c[0].selectbox("Status", cfg["statuses"], format_func=LAB.get)
-        kind = c[1].selectbox("Type", ["Project", "Skill", "Work"]) if tab == "work" else None
-        added = c[2].date_input("Added date", value=today_ist())
-        due = c[3].date_input("Due date (optional)", value=None)
-        if st.form_submit_button("Add", type="primary") and title.strip():
-            add_item(tab, grp.strip(), title.strip(), kind, status, added, due)
+        work_add_form(bcol)
 
     if del_slot is not None and is_admin():     # admin only: ➖ next to Add item
         on_ = st.session_state.get(f"delmode_{tab}", False)
@@ -1548,7 +1613,7 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
         else:
             st.caption("Nothing completed yet. Tick an item and it moves here with the added date, completed date and days taken.")
 
-    if tab in ("mf", "follow", "exec"):  # finished works appear when "Completed" is ticked in the Status filter
+    if tab in DUAL:  # finished works appear when "Completed" is ticked in the Status filter
         show_open()
     else:
         show_open()
@@ -1580,7 +1645,7 @@ def overview():
                 cc = {c["key"]: c for c in dual_cells(r, r["tab"])}
                 g = lambda k: cc[k]["text"] if k in cc else ""
                 col = lambda k: cc[k]["color"] if k in cc else ""
-                vals = dict(client=g("client"), id=g("id"), what=g("fund") or g("task"), amount=g("amount"),
+                vals = dict(client=g("client"), id=g("id"), what=g("fund") or g("task").replace("\n", "; "), amount=g("amount"),
                             reason=g("reason"), priority=g("priority"), due=g("due"), status=g("status"))
                 cols = dict(priority=col("priority"), due=col("due"), status=col("status"))
             else:                                   # Work plan / Execution rows
@@ -1683,7 +1748,9 @@ def export_excel():
                 grp = re.sub(r"\s+", " ", r["grp"] or "").strip()
                 done = r["done_at"] is not None
                 row = {"No.": n, "Employee": r["owner"], "Work": (grp + " · " if grp else "") + task}  # same text as on screen
-                if t in DUAL:
+                if t == "work":
+                    row["Work"] = (grp + "\n" if grp else "") + "\n".join("• " + p for p in work_points(r["title"]))
+                if t in DUAL and t != "work":
                     row["Priority"] = LAB.get(r["status"], "")
                     row["Stage"] = LAB[r["stage"] if r["stage"] in MF_STAGES else "new"]
                 else:
@@ -1779,7 +1846,7 @@ def team_overview(employees):
     st.subheader("Open items")
     rows = q("SELECT * FROM items WHERE done_at IS NULL ORDER BY owner, (due IS NULL), due")
     open_df = [{"Employee": r["owner"], "Section": CFG[r["tab"]]["nav"], "Project / client": r["grp"], "Task": r["title"],
-                "Status": LAB.get(r["status"], "") + (f" · {LAB[r['stage'] if r['stage'] in MF_STAGES else 'new']}" if r["tab"] in DUAL else ""), "Latest step": r["step"], "Added": r["added"], "Due": r["due"],
+                "Status": LAB.get(r["status"], "") + (f" · {LAB[r['stage'] if r['stage'] in MF_STAGES else 'new']}" if r["tab"] in DUAL and r["tab"] != "work" else ""), "Latest step": r["step"], "Added": r["added"], "Due": r["due"],
                 "Open days": (today - date.fromisoformat(r["added"])).days if r["added"] else None}
                for r in rows if r["owner"] in pick]
     if open_df:
