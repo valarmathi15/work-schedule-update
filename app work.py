@@ -11,8 +11,10 @@ import html
 import io
 import os
 import re
+import smtplib
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
+from email.message import EmailMessage
 
 import pandas as pd
 import streamlit as st
@@ -714,7 +716,10 @@ def dual_cells(it, tab):
     pc = {"p1": "#dc2626", "p2": "#c2410c", "p3": "#16a34a"}.get(it["status"], "#6b7280")
     if tab == "work":
         pc = {"incomplete": "#c2410c", "future": "#6b7280"}.get(it["status"], "#6b7280")
-    cells.append(C("priority", "Plan" if tab == "work" else "Priority", LAB.get(it["status"], ""), color=pc))
+    pr_txt = LAB.get(it["status"], "")
+    if tab == "work" and done:
+        pr_txt, pc = "Completed", "#16a34a"
+    cells.append(C("priority", "Plan" if tab == "work" else "Priority", pr_txt, color=pc))
     # Due is ALWAYS shown: Completed / Overdue / Due today / Due <date> / No due date
     today_d = today_ist()
     if done:
@@ -1047,7 +1052,7 @@ def render_item(it, tab, ncount=None):
         c4.caption(f"💬 {total_notes}")
     if st.session_state.get("sel_item") == i and not done and ncount is not None and tab not in DUAL and not st.session_state.get(f"delmode_{tab}"):
         toolbar(tab, ncount, it)
-    if tab == "exec" and file_counts().get(i):
+    if tab in ("work", "exec") and file_counts().get(i):
         c4.caption(f"📎 {file_counts()[i]}")
     okey = f"open_{i}"
     is_open = (st.session_state.get(okey, False) and (is_admin() or tab not in DUAL)) or (
@@ -1059,10 +1064,10 @@ def render_item(it, tab, ncount=None):
         w1.warning("Indha task-a delete pannanuma?")
         w2.button("Yes, delete", key=f"rmy_{i}", type="primary", on_click=on_remove, args=(i,))
         w3.button("Cancel", key=f"rmn_{i}", on_click=lambda k=ckey: st.session_state.update({k: False}))
-    if tab in DUAL and (not done or tab == "exec") and st.session_state.get("sel_item") == i \
+    if tab in DUAL and (not done or tab in ("work", "exec")) and st.session_state.get("sel_item") == i \
             and not st.session_state.get(f"delmode_{tab}"):
         with st.container(key=f"acts_{i}"):
-            q0, q1, q2, q3, _q4 = st.columns([0.03, 0.085, 0.085, 0.085, 0.715], vertical_alignment="center")
+            q0, q1, q2, q3, q4, _q5 = st.columns([0.03, 0.085, 0.085, 0.085, 0.085, 0.63], vertical_alignment="center")
             if not done:
                 if is_admin() or total_notes:        # employee only reads notes, admin also writes them
                     q1.button("💬 Notes", key=f"rowmsg_{i}", on_click=on_msg_toggle, args=(i,), use_container_width=True,
@@ -1076,8 +1081,9 @@ def render_item(it, tab, ncount=None):
                         st.session_state[kp] = "\n".join(work_points(it["title"]))
                     st.text_area("Points (oru line = oru point)", key=kp, height=180)
                     st.button("💾 Save points", key=f"ptsave_{i}", type="primary", on_click=on_points_save, args=(i,))
-            if tab == "exec":
-                with q3.popover("📎 Excel", help="Upload / download Excel for this task", use_container_width=True):
+            if tab in ("work", "exec"):
+                with (q4 if tab == "work" else q3).popover("📎 Excel", help="Upload / download / mail Excel for this task",
+                                                           use_container_width=True):
                     task_files_box(i)
     if is_open and tab in DUAL:
         # small admin panel under the ticked work: Due date | Priority | POC (no Added date, no Reason)
@@ -1450,6 +1456,59 @@ def on_xl_delete(i, fid, name):
     log(it["tab"], it["title"], "File removed", name, i)
 
 
+MAIL_ADMIN_ONLY = True      # False = anyone who opens the app can send mail from your Gmail
+
+
+def _secret(name):
+    v = os.environ.get(name)
+    if not v:
+        try:
+            v = st.secrets.get(name)
+        except Exception:
+            v = None
+    return str(v).strip() if v else None
+
+
+def send_file_mail(to_list, subject, body, name, data):
+    user, pw = _secret("GMAIL_USER"), _secret("GMAIL_APP_PASSWORD")
+    msg = EmailMessage()
+    msg["From"], msg["To"], msg["Subject"] = user, ", ".join(to_list), subject
+    msg.set_content(body or "Please find the attached file.")
+    mime = XL_MIME.get(name.rsplit(".", 1)[-1].lower(), "application/octet-stream")
+    msg.add_attachment(data, maintype=mime.split("/")[0], subtype=mime.split("/")[1], filename=name)
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as server:
+        server.login(user, pw.replace(" ", ""))
+        server.send_message(msg)
+
+
+def mail_file_box(i, fid, name, data):
+    """✉️ under a file: To / Subject / Message, sends the file as an attachment through Gmail."""
+    with st.expander(f"✉️ Mail: {name}"):
+        if MAIL_ADMIN_ONLY and not is_admin():
+            st.caption("Mail anuppa admin login pannunga (sidebar).")
+            return
+        if not (_secret("GMAIL_USER") and _secret("GMAIL_APP_PASSWORD")):
+            st.caption("Streamlit Secrets-la GMAIL_USER, GMAIL_APP_PASSWORD add pannina mail anuppalam.")
+            return
+        it = get(i)
+        with st.form(f"mail_{fid}"):
+            to = st.text_input("To (mail id, comma pottu niraya kudukkalam)")
+            subject = st.text_input("Subject", value=(it["grp"] or "").strip() or name)
+            body = st.text_area("Message", value="Hi,\n\nPlease find the attached file.\n\nThanks", height=120)
+            if st.form_submit_button("📤 Send", type="primary"):
+                to_list = [t.strip() for t in re.split(r"[,;]", to) if t.strip()]
+                if not to_list or not all(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", t) for t in to_list):
+                    st.error("Sariyana mail id type pannunga.")
+                    return
+                try:
+                    send_file_mail(to_list, subject, body, name, data)
+                except Exception as e:
+                    st.error(f"Mail pogala: {e}")
+                    return
+                log(it["tab"], it["title"], "File mailed", f"{name} → {', '.join(to_list)}", i)
+                st.success(f"✅ Mail anuppiyachu: {', '.join(to_list)}")
+
+
 def task_files_box(i):
     """Inside the 📎 Excel button of the ticked task: upload a file, download the files of this task."""
     ss = st.session_state
@@ -1470,6 +1529,7 @@ def task_files_box(i):
         if b is not None:
             b.button("🗑", key=f"xl_rm_{r['id']}", on_click=on_xl_delete, args=(i, r["id"], name),
                      help="Delete this file (admin only)")
+        mail_file_box(i, r["id"], name, bytes(r["data"]))
 
 
 def on_points_save(i):
@@ -1581,7 +1641,8 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
         rows.sort(key=lambda r: (r["due"] is None, r["due"] or "",
                                  cfg["statuses"].index(r["status"]) if r["status"] in cfg["statuses"] else 99))
         # completed works are listed only when "Completed" is ticked in the Status filter (no separate toggle)
-        if "Completed" in (st.session_state.get(f"hf_{tab}_status") or []):
+        picked_st = st.session_state.get(f"hf_{tab}_status") or []
+        if "Completed" in picked_st or (tab == "work" and not picked_st):    # Work plan keeps completed works in view
             hist = sorted(hist, key=lambda r: r["done_at"] or "", reverse=True)
             rows = rows + hist
             hist = []
@@ -1765,7 +1826,7 @@ def export_excel():
                     row["Priority"] = LAB.get(r["status"], "")
                     row["Stage"] = LAB[r["stage"] if r["stage"] in MF_STAGES else "new"]
                 else:
-                    row["Status"] = LAB.get(r["status"], "")
+                    row["Status"] = "Completed" if done else LAB.get(r["status"], "")
                 if r["added"]:
                     end = datetime.fromisoformat(r["done_at"]).date() if done else today_ist()
                     days = (end - date.fromisoformat(r["added"])).days
