@@ -338,8 +338,8 @@ def on_step_save(i):
     it = get(i)
     is_mf = it["tab"] in DUAL
     new = ss.get(f"tbst_{i}", it["status"])
-    old_stage = it["stage"] or "new"
-    new_stage = it["stage"]
+    old_stage = it["stage"] if it["stage"] in MF_STAGES else "new"   # items added without a stage have NULL
+    new_stage = old_stage
     step = cap1(ss.get(f"tbstep_{i}", ""))
     if not is_mf and new in ("progress", "waiting") and not step:
         ss["step_err"] = i
@@ -359,7 +359,7 @@ def on_step_save(i):
         log(it["tab"], it["title"], "Priority changed" if is_mf else "Status changed",
             f"{LAB.get(it['status'], it['status'])} → {LAB[new]}", i)
     if is_mf and new_stage != old_stage:
-        log(it["tab"], it["title"], "Status changed", f"{LAB[old_stage]} → {LAB[new_stage]}", i)
+        log(it["tab"], it["title"], "Status changed", f"{LAB.get(old_stage, old_stage)} → {LAB.get(new_stage, new_stage)}", i)
     if step and step != old_step:
         log(it["tab"], it["title"], "Step updated", step, i)
 
