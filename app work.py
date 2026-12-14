@@ -436,6 +436,8 @@ def on_remove(i):
     it = get(i)
     if st.session_state.get("sel_item") == i:
         st.session_state["sel_item"] = None
+    _files_table()
+    x("DELETE FROM task_files WHERE item_id=?", (i,))
     x("DELETE FROM notes WHERE item_id=?", (i,))
     x("DELETE FROM items WHERE id=?", (i,))
     log(it["tab"], it["title"], "Removed", "", i)
@@ -1018,6 +1020,8 @@ def render_item(it, tab, ncount=None):
         c4.caption(f"💬 {total_notes}")
     if st.session_state.get("sel_item") == i and not done and ncount is not None and tab not in DUAL and not st.session_state.get(f"delmode_{tab}"):
         toolbar(tab, ncount, it)
+    if tab == "exec" and file_counts().get(i):
+        c4.caption(f"📎 {file_counts()[i]}")
     okey = f"open_{i}"
     is_open = (st.session_state.get(okey, False) and (is_admin() or tab not in DUAL)) or (
         tab in DUAL and is_admin() and not done and st.session_state.get("sel_item") == i
@@ -1028,14 +1032,19 @@ def render_item(it, tab, ncount=None):
         w1.warning("Indha task-a delete pannanuma?")
         w2.button("Yes, delete", key=f"rmy_{i}", type="primary", on_click=on_remove, args=(i,))
         w3.button("Cancel", key=f"rmn_{i}", on_click=lambda k=ckey: st.session_state.update({k: False}))
-    if tab in DUAL and not done and st.session_state.get("sel_item") == i and not st.session_state.get(f"delmode_{tab}"):
+    if tab in DUAL and (not done or tab == "exec") and st.session_state.get("sel_item") == i \
+            and not st.session_state.get(f"delmode_{tab}"):
         with st.container(key=f"acts_{i}"):
-            q0, q1, q2, _q3 = st.columns([0.03, 0.085, 0.085, 0.80], vertical_alignment="center")
-            if is_admin() or total_notes:        # employee only reads notes, admin also writes them
-                q1.button("💬 Notes", key=f"rowmsg_{i}", on_click=on_msg_toggle, args=(i,), use_container_width=True,
-                          help="Notes for this work" if is_admin() else "Read the notes for this work")
-            with q2.popover("🔄 Status", help="Type the step taken / mark completed", use_container_width=True):
-                row_step_box(i, it)
+            q0, q1, q2, q3, _q4 = st.columns([0.03, 0.085, 0.085, 0.085, 0.715], vertical_alignment="center")
+            if not done:
+                if is_admin() or total_notes:        # employee only reads notes, admin also writes them
+                    q1.button("💬 Notes", key=f"rowmsg_{i}", on_click=on_msg_toggle, args=(i,), use_container_width=True,
+                              help="Notes for this work" if is_admin() else "Read the notes for this work")
+                with q2.popover("🔄 Status", help="Type the step taken / mark completed", use_container_width=True):
+                    row_step_box(i, it)
+            if tab == "exec":
+                with q3.popover("📎 Excel", help="Upload / download Excel for this task", use_container_width=True):
+                    task_files_box(i)
     if is_open and tab in DUAL:
         # small admin panel under the ticked work: Due date | Priority | POC (no Added date, no Reason)
         names = [r["name"] for r in q("SELECT name FROM employees ORDER BY name")]
@@ -1363,7 +1372,7 @@ def reason_filter(tab, rows, hist, c1, c2, extra=None):
     return [r for r in rows if ok(r)], [r for r in hist if ok(r)]
 
 
-# ---------- Execution: shared Excel files (anyone can upload / download) ----------
+# ---------- Execution: Excel files attached to a task (anyone can upload / download) ----------
 XL_TYPES = ["xlsx", "xls", "xlsm"]
 XL_MAX_MB = 10
 XL_MIME = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1374,55 +1383,59 @@ XL_MIME = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.
 @st.cache_resource
 def _files_table():
     id_type, blob = ("SERIAL PRIMARY KEY", "BYTEA") if DB_URL else ("INTEGER PRIMARY KEY AUTOINCREMENT", "BLOB")
-    x(f"CREATE TABLE IF NOT EXISTS exec_files(id {id_type}, name TEXT, data {blob}, owner TEXT, ts TEXT)")
+    x(f"CREATE TABLE IF NOT EXISTS task_files(id {id_type}, item_id INTEGER, name TEXT, data {blob}, owner TEXT, ts TEXT)")
     return True
 
 
-def on_xl_upload(key):
+def file_counts():
+    _files_table()
+    return {r["item_id"]: r["n"] for r in q("SELECT item_id, COUNT(*) n FROM task_files GROUP BY item_id")}
+
+
+def on_xl_upload(i, key):
     ss = st.session_state
     f = ss.get(key)
     if f is None:
         return
     data = f.getvalue()
     if len(data) > XL_MAX_MB * 1024 * 1024:
-        ss["xl_msg"] = ("error", f"File romba perusu. {XL_MAX_MB} MB-ku kulla upload pannunga.")
+        ss[f"xl_msg_{i}"] = ("error", f"File romba perusu. {XL_MAX_MB} MB-ku kulla upload pannunga.")
     else:
-        x("INSERT INTO exec_files(name,data,owner,ts) VALUES(?,?,?,?)", (f.name, data, emp(), now()))
-        log("exec", f.name, "File uploaded")
-        ss["xl_msg"] = ("success", f"✅ {f.name} upload aagiduchu.")
-    ss["xl_gen"] = ss.get("xl_gen", 0) + 1      # fresh empty upload box
+        it = get(i)
+        x("INSERT INTO task_files(item_id,name,data,owner,ts) VALUES(?,?,?,?,?)", (i, f.name, data, emp(), now()))
+        log(it["tab"], it["title"], "File uploaded", f.name, i)
+        ss[f"xl_msg_{i}"] = ("success", f"✅ {f.name} upload aagiduchu.")
+    ss[f"xl_gen_{i}"] = ss.get(f"xl_gen_{i}", 0) + 1      # fresh empty upload box
 
 
-def on_xl_delete(i, name):
+def on_xl_delete(i, fid, name):
     if not is_admin():
         return
-    x("DELETE FROM exec_files WHERE id=?", (i,))
-    log("exec", name, "File removed")
+    it = get(i)
+    x("DELETE FROM task_files WHERE id=?", (fid,))
+    log(it["tab"], it["title"], "File removed", name, i)
 
 
-def exec_files_box():
-    _files_table()
+def task_files_box(i):
+    """Inside the 📎 Excel button of the ticked task: upload a file, download the files of this task."""
     ss = st.session_state
-    files = {r["id"]: r for r in q("SELECT id, name, owner, ts FROM exec_files ORDER BY id DESC")}
-    msg = ss.pop("xl_msg", None)
-    with st.expander(f"📎 Excel files ({len(files)})", expanded=msg is not None):
-        key = f"xl_up_{ss.get('xl_gen', 0)}"
-        st.file_uploader("Upload Excel file", type=XL_TYPES, key=key, on_change=on_xl_upload, args=(key,))
-        if msg:
-            getattr(st, msg[0])(msg[1])
-        if not files:
-            st.caption("Innum endha file-um upload pannala.")
-            return
-        a, b, c = st.columns([0.70, 0.18, 0.12], vertical_alignment="bottom")
-        pick = a.selectbox("Uploaded files (latest first)", list(files),
-                           format_func=lambda i: f"{files[i]['name']}  ·  {files[i]['owner']}  ·  {fmt_dt(files[i]['ts'])}")
-        name = files[pick]["name"]
-        data = bytes(q("SELECT data FROM exec_files WHERE id=?", (pick,))[0]["data"])
-        b.download_button("⬇ Download", data, file_name=name, key=f"xl_dl_{pick}",
-                          mime=XL_MIME.get(name.rsplit(".", 1)[-1].lower()), use_container_width=True)
-        if is_admin():
-            c.button("🗑", key=f"xl_rm_{pick}", on_click=on_xl_delete, args=(pick, name),
-                     help="Delete this file (admin only)", use_container_width=True)
+    key = f"xl_up_{i}_{ss.get(f'xl_gen_{i}', 0)}"
+    st.file_uploader("Upload Excel file", type=XL_TYPES, key=key, on_change=on_xl_upload, args=(i, key))
+    msg = ss.pop(f"xl_msg_{i}", None)
+    if msg:
+        getattr(st, msg[0])(msg[1])
+    files = q("SELECT id, name, data, owner, ts FROM task_files WHERE item_id=? ORDER BY id DESC", (i,))
+    if not files:
+        st.caption("Indha task-ku innum file upload pannala.")
+    for r in files:
+        name = r["name"]
+        a, b = st.columns([0.82, 0.18], vertical_alignment="center") if is_admin() else (st.container(), None)
+        a.download_button(f"⬇ {name}", bytes(r["data"]), file_name=name, key=f"xl_dl_{r['id']}",
+                          mime=XL_MIME.get(name.rsplit(".", 1)[-1].lower()), use_container_width=True,
+                          help=f"{r['owner']} · {fmt_dt(r['ts'])}")
+        if b is not None:
+            b.button("🗑", key=f"xl_rm_{r['id']}", on_click=on_xl_delete, args=(i, r["id"], name),
+                     help="Delete this file (admin only)")
 
 
 def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
@@ -1451,9 +1464,6 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
         due = c[3].date_input("Due date (optional)", value=None)
         if st.form_submit_button("Add", type="primary") and title.strip():
             add_item(tab, grp.strip(), title.strip(), kind, status, added, due)
-
-    if tab == "exec":
-        exec_files_box()
 
     if del_slot is not None and is_admin():     # admin only: ➖ next to Add item
         on_ = st.session_state.get(f"delmode_{tab}", False)
