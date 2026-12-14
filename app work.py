@@ -1363,6 +1363,68 @@ def reason_filter(tab, rows, hist, c1, c2, extra=None):
     return [r for r in rows if ok(r)], [r for r in hist if ok(r)]
 
 
+# ---------- Execution: shared Excel files (anyone can upload / download) ----------
+XL_TYPES = ["xlsx", "xls", "xlsm"]
+XL_MAX_MB = 10
+XL_MIME = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+           "xls": "application/vnd.ms-excel",
+           "xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12"}
+
+
+@st.cache_resource
+def _files_table():
+    id_type, blob = ("SERIAL PRIMARY KEY", "BYTEA") if DB_URL else ("INTEGER PRIMARY KEY AUTOINCREMENT", "BLOB")
+    x(f"CREATE TABLE IF NOT EXISTS exec_files(id {id_type}, name TEXT, data {blob}, owner TEXT, ts TEXT)")
+    return True
+
+
+def on_xl_upload(key):
+    ss = st.session_state
+    f = ss.get(key)
+    if f is None:
+        return
+    data = f.getvalue()
+    if len(data) > XL_MAX_MB * 1024 * 1024:
+        ss["xl_msg"] = ("error", f"File romba perusu. {XL_MAX_MB} MB-ku kulla upload pannunga.")
+    else:
+        x("INSERT INTO exec_files(name,data,owner,ts) VALUES(?,?,?,?)", (f.name, data, emp(), now()))
+        log("exec", f.name, "File uploaded")
+        ss["xl_msg"] = ("success", f"✅ {f.name} upload aagiduchu.")
+    ss["xl_gen"] = ss.get("xl_gen", 0) + 1      # fresh empty upload box
+
+
+def on_xl_delete(i, name):
+    if not is_admin():
+        return
+    x("DELETE FROM exec_files WHERE id=?", (i,))
+    log("exec", name, "File removed")
+
+
+def exec_files_box():
+    _files_table()
+    ss = st.session_state
+    files = {r["id"]: r for r in q("SELECT id, name, owner, ts FROM exec_files ORDER BY id DESC")}
+    msg = ss.pop("xl_msg", None)
+    with st.expander(f"📎 Excel files ({len(files)})", expanded=msg is not None):
+        key = f"xl_up_{ss.get('xl_gen', 0)}"
+        st.file_uploader("Upload Excel file", type=XL_TYPES, key=key, on_change=on_xl_upload, args=(key,))
+        if msg:
+            getattr(st, msg[0])(msg[1])
+        if not files:
+            st.caption("Innum endha file-um upload pannala.")
+            return
+        a, b, c = st.columns([0.70, 0.18, 0.12], vertical_alignment="bottom")
+        pick = a.selectbox("Uploaded files (latest first)", list(files),
+                           format_func=lambda i: f"{files[i]['name']}  ·  {files[i]['owner']}  ·  {fmt_dt(files[i]['ts'])}")
+        name = files[pick]["name"]
+        data = bytes(q("SELECT data FROM exec_files WHERE id=?", (pick,))[0]["data"])
+        b.download_button("⬇ Download", data, file_name=name, key=f"xl_dl_{pick}",
+                          mime=XL_MIME.get(name.rsplit(".", 1)[-1].lower()), use_container_width=True)
+        if is_admin():
+            c.button("🗑", key=f"xl_rm_{pick}", on_click=on_xl_delete, args=(pick, name),
+                     help="Delete this file (admin only)", use_container_width=True)
+
+
 def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
     cfg = CFG[tab]
     has_reasons = tab in ("mf", "follow", "exec")
@@ -1389,6 +1451,9 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
         due = c[3].date_input("Due date (optional)", value=None)
         if st.form_submit_button("Add", type="primary") and title.strip():
             add_item(tab, grp.strip(), title.strip(), kind, status, added, due)
+
+    if tab == "exec":
+        exec_files_box()
 
     if del_slot is not None and is_admin():     # admin only: ➖ next to Add item
         on_ = st.session_state.get(f"delmode_{tab}", False)
