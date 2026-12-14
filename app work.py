@@ -803,11 +803,14 @@ def calc_colw(tab, items):
         lw = max((len(w) for c in all_cells for w in c[k]["text"].split()), default=0)
         need = hdr_need(all_cells[0][k]["label"])
         mins.append(0 if key in FIXED_KEYS else max(min(lw, 30) * 0.58 + 0.9, need))
-        longest = max(max((len(ln) for ln in c[k]["text"].split("\n")), default=0) + (2 if tab == "work" and key == "task" else 0)
-                      for c in all_cells)
+        longest = max(len(c[k]["text"]) for c in all_cells)
+        if tab == "work" and key == "task":
+            longest = 48
         if key == "update":
             longest = max(longest, 16)
         out.append(max(em_w(key, min(DUAL_CAP[key], max(longest, 4))), need))
+        if tab == "work" and key == "task":
+            mins[-1] = 10          # wide enough to read the first point in the row
     COLMIN[tab] = mins
     return out
 
@@ -956,9 +959,14 @@ def render_item(it, tab, ncount=None):
                 inner = f"<span style='color:{c['color']};font-weight:800'>● {html.escape(c['stage'])}</span>"
                 style = CELL_WRAP
             elif c["key"] == "task" and tab == "work":
-                inner = ("<ul style='margin:0;padding-left:1.1rem'>" + "".join(
-                    f"<li style='margin:0'>{html.escape(cap1(pt))}</li>" for pt in c["text"].split("\n") if pt) + "</ul>")
-                style = CELL_WRAP
+                # one short line in the row; the full list opens below (arrow) and also shows on mouse hover
+                pts = [cap1(pt) for pt in c["text"].split("\n") if pt]
+                hover = "&#10;".join(f"• {html.escape(pt)}" for pt in pts)
+                out += (f"<div class='ptcell' style='min-width:0' title='{hover}'><span class='ptar'>▶</span>"
+                        f"<span class='pt1'>{html.escape(pts[0]) if pts else '—'}</span>"
+                        f"<span class='ptn'>{len(pts)} point{'s' if len(pts) != 1 else ''}</span></div>")
+                work_list = "".join(f"<li>{html.escape(pt)}</li>" for pt in pts)
+                continue
             elif c["key"] == "update":
                 inner = (f"<div style='font-weight:700;color:#15803d'>{html.escape(cap1(c['text']))}</div>" if c["text"] else "—")
                 style = CELL_WRAP
@@ -973,9 +981,12 @@ def render_item(it, tab, ncount=None):
                 style = CELL + (f";color:{c['color']}" if c.get("color") else "")
             out += (f"<div style='min-width:0'><div style='{style}' title='{html.escape(c['tip'] or c['text']).replace(chr(10), '&#10;')}'>{inner}</div></div>")
         cols_css, fs = dual_layout(widths_ch, [c["key"] for c in cells], COLMIN.get(tab) if COLW.get(tab) else None)
-        c2.markdown(f"<div style='container-type:inline-size;width:100%'><div style='display:grid;"
-                    f"grid-template-columns:{cols_css};column-gap:.5rem;align-items:center;{fs};{deco}'>{out}</div></div>",
-                    unsafe_allow_html=True)
+        row_html = (f"<div style='display:grid;grid-template-columns:{cols_css};column-gap:.5rem;"
+                    f"align-items:center;{fs};{deco}'>{out}</div>")
+        if tab == "work":        # click the row / arrow: every point, one below the other, full width
+            row_html = (f"<details class='ptrow'><summary>{row_html}</summary>"
+                        f"<div class='ptbox'><ul>{work_list}</ul></div></details>")
+        c2.markdown(f"<div style='container-type:inline-size;width:100%'>{row_html}</div>", unsafe_allow_html=True)
         grid_meta = True          # no extra "Completed 03 Dec, 11:42 AM · took 5 days" line under the row
     else:
         c2.markdown(f"~~{label}~~" if done else label)
@@ -2216,6 +2227,18 @@ else:
     [class*="st-key-acts_"] button{min-height:1.7rem!important;padding:.05rem .4rem!important;border-radius:8px;font-size:.78rem}
     [class*="st-key-acts_"] button p{font-size:.78rem!important;white-space:nowrap}
     [class*="st-key-reo_"] button{border-radius:999px;border:1px dashed #9ca3af}
+    details.ptrow{border:0!important;margin:0!important;padding:0!important}
+    details.ptrow>summary{list-style:none;cursor:pointer;padding:0!important;display:block!important}
+    details.ptrow>summary::-webkit-details-marker{display:none}
+    details.ptrow>summary>svg{display:none}
+    .ptcell{display:flex;align-items:center;gap:.4rem;font-weight:600}
+    .ptar{font-size:.65em;color:#2563eb;transition:transform .15s}
+    details.ptrow[open] .ptar{transform:rotate(90deg)}
+    .pt1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+    .ptn{white-space:nowrap;font-size:.72rem;color:#2563eb;background:rgba(37,99,235,.1);border-radius:999px;padding:0 .5rem}
+    .ptbox{margin:.5rem 0 .2rem 0;padding:.6rem 1rem;border-left:4px solid #2563eb;border-radius:8px;background:rgba(37,99,235,.06)}
+    .ptbox ul{margin:0;padding-left:1.1rem}
+    .ptbox li{font-size:.9rem;line-height:1.5;margin:.15rem 0}
     </style>""", unsafe_allow_html=True)
     # only the selected section is loaded (st.tabs would load all of them on every click)
     sections = ["Overview"] + [c["nav"] for c in CFG.values()] + ["Activity log"]
