@@ -53,23 +53,23 @@ STATUS_COL = {"new": "blue", "talk": "orange", "progress": "violet", "waiting": 
 MF_OTHERS = "Others"
 MF_REASONS = {
     "Bank Account & Balance Related Issues": [
-        ("Insufficient Balance", "SIP debit date-la bank account-la thevaiyaana panam illai."),
-        ("Minimum Balance Hold / Lien", "Panam irundhum loan EMI, pending bank charges, lien hold-naala available balance kuraivu."),
-        ("Account Dormant / Freeze", "Account inactive (dormant) illa KYC update illaama freeze aagi debit nadakala."),
+        ("Insufficient Balance", "Not enough money in the bank account on the SIP debit date."),
+        ("Minimum Balance Hold / Lien", "Money is there, but a loan EMI, pending bank charges or a lien hold reduces the available balance."),
+        ("Account Dormant / Freeze", "Account is inactive (dormant) or frozen due to pending KYC, so the debit failed."),
     ],
     "Bank Mandate (NACH / e-Mandate / Autopay) Issues": [
-        ("Mandate Limit Exceeded", "NACH / UPI Autopay max limit-a vida SIP amount adhigam."),
-        ("Mandate Expired or Not Activated", "Mandate validity mudinjiduchu illa bank side-la innum approve aagala."),
-        ("UPI Autopay Approval Pending", "Rs.15,000-ku mela pre-debit notification-ku manual approval thevai; approve pannala."),
+        ("Mandate Limit Exceeded", "SIP amount is higher than the NACH / UPI Autopay maximum limit."),
+        ("Mandate Expired or Not Activated", "Mandate validity has ended, or the bank has not approved it yet."),
+        ("UPI Autopay Approval Pending", "Above Rs.15,000 the pre-debit notification needs manual approval, which was not given."),
     ],
     "Technical & Operational Reasons": [
-        ("Bank Server / NACH Clearing Delay", "Bank server down illa NPCI/NACH clearing-la technical glitch."),
-        ("Bank Account Closed / Changed", "Old account close panni AMC-la pudhu bank mandate update pannala."),
-        ("Holiday / Weekend Cut-off", "SIP date holiday/weekend; next working day balance illai."),
+        ("Bank Server / NACH Clearing Delay", "Bank server down, or a technical glitch in NPCI/NACH clearing."),
+        ("Bank Account Closed / Changed", "Old account was closed and the new bank mandate was not updated with the AMC."),
+        ("Holiday / Weekend Cut-off", "SIP date fell on a holiday/weekend and there was no balance on the next working day."),
     ],
     "Compliance & Folio Issues": [
-        ("KYC Non-Compliance", "PAN-Aadhaar link illai illa KRA KYC On-Hold / Rejected."),
-        ("SIP Tenure Ended", "SIP start-la kuduthu end date mudinjiduchu, auto-stop aagiduchu."),
+        ("KYC Non-Compliance", "PAN-Aadhaar not linked, or KRA KYC is On-Hold / Rejected."),
+        ("SIP Tenure Ended", "The end date given at SIP start has passed, so it stopped automatically."),
     ],
     MF_OTHERS: [],
 }
@@ -598,7 +598,7 @@ def toolbar(tab, ncount, item=None):
                               placeholder="e.g. Called client, waiting for documents")
                 st.button("💾 Save", key=f"tbsave_{sel}", type="primary", on_click=on_step_save, args=(sel,))
                 if ss.get("step_err") == sel:
-                    st.error("In progress / Waiting-ku step type pannunga.")
+                    st.error("Type the step for In progress / Waiting.")
         if with_del:
             cols[4].button("➖ Delete", key="tb_del", disabled=it is None, help="Delete this task (admin only)",
                            on_click=lambda k=f"cf_{sel}": st.session_state.update({k: True}), use_container_width=True)
@@ -642,7 +642,7 @@ def row_step_box(i, it):
     st.button("✔ Mark as completed", key=f"fin_{i}", on_click=on_complete, args=(i,),
               help="Work finished: moves to Completed (see it with Status ▸ Completed)")
     if ss.get("step_err") == i:
-        st.error("Step type pannunga.")
+        st.error("Type the step.")
 
 
 def cap1(t):
@@ -1061,7 +1061,7 @@ def render_item(it, tab, ncount=None):
     ckey = f"cf_{i}"
     if is_admin() and st.session_state.get(ckey):
         w1, w2, w3 = st.columns([0.6, 0.2, 0.2], vertical_alignment="center")
-        w1.warning("Indha task-a delete pannanuma?")
+        w1.warning("Delete this task?")
         w2.button("Yes, delete", key=f"rmy_{i}", type="primary", on_click=on_remove, args=(i,))
         w3.button("Cancel", key=f"rmn_{i}", on_click=lambda k=ckey: st.session_state.update({k: False}))
     if tab in DUAL and (not done or tab in ("work", "exec")) and st.session_state.get("sel_item") == i \
@@ -1080,7 +1080,7 @@ def render_item(it, tab, ncount=None):
                     kp = f"pts_{i}"
                     if kp not in st.session_state:
                         st.session_state[kp] = "\n".join(work_points(it["title"]))
-                    st.text_area("Points (oru line = oru point)", key=kp, height=180)
+                    st.text_area("Points (one point per line)", key=kp, height=180)
                     st.button("💾 Save points", key=f"ptsave_{i}", type="primary", on_click=on_points_save, args=(i,))
             if tab in ("work", "exec"):
                 with (q4 if tab == "work" else q3).popover("📎 Excel", help="Upload / download Excel for this task",
@@ -1171,24 +1171,24 @@ def on_mf_add():
         amount = ss.get(f"mf_amount_{n}") or 0
         tag = f"Fund {n + 1}: "
         if not fund:
-            ss["mf_err"] = tag + "Fund name type pannunga."
+            ss["mf_err"] = tag + "Type the fund name."
             return
         if amount <= 0:
-            ss["mf_err"] = tag + "Amount type pannunga."
+            ss["mf_err"] = tag + "Type the amount."
             return
         if cat == "(select)":
-            ss["mf_err"] = tag + "Reason category select pannunga."
+            ss["mf_err"] = tag + "Select a reason category."
             return
         amt = f"₹{amount:,.0f}" if float(amount).is_integer() else f"₹{amount:,.2f}"
         if cat == MF_OTHERS:
             detail = ss.get(f"mf_other_{n}", "").strip()
             if not detail:
-                ss["mf_err"] = tag + "Others-na issue enna nu type pannunga."
+                ss["mf_err"] = tag + "For Others, type the issue."
                 return
             titles.append((f"{fund} · {amt}", f"Others → {detail}"))
         else:
             if reason == "(select)":
-                ss["mf_err"] = tag + "Specific reason select pannunga."
+                ss["mf_err"] = tag + "Select a specific reason."
                 return
             titles.append((f"{fund} · {amt}", f"{cat} → {reason}"))
     client = ss.get("mf_client", "").strip()
@@ -1309,23 +1309,23 @@ def on_mt_add(tab):
         task = ss.get(f"{tab}_task_{n}", "").strip()
         cat = ss.get(f"{tab}_cat_{n}", "(select)")
         if not task:
-            ss[f"{tab}_err"] = tag + "Task / plan type pannunga."
+            ss[f"{tab}_err"] = tag + "Type the task / plan."
             return
         if tab == "exec":
             tasks.append((task, CONF_PREFIX + ss.get(f"{tab}_conf_{n}", EX_CONF[0]), ss.get(f"{tab}_freq_{n}", EX_FREQ[0])))
             continue
         if cat == "(select)":
-            ss[f"{tab}_err"] = tag + "Category select pannunga."
+            ss[f"{tab}_err"] = tag + "Select a category."
             return
         if cat in FU_TYPED:
             reason = ss.get(f"{tab}_other_{n}", "").strip()
             if not reason:
-                ss[f"{tab}_err"] = tag + f"{cat}-ku reason type pannunga."
+                ss[f"{tab}_err"] = tag + f"Type the reason for {cat}."
                 return
         else:
             reason = ss.get(f"{tab}_reason_{n}", "(select)")
             if reason == "(select)":
-                ss[f"{tab}_err"] = tag + "Reason select pannunga."
+                ss[f"{tab}_err"] = tag + "Select a reason."
                 return
         tasks.append((task, f"{cat} → {reason}", None))
     client = ss.get(f"{tab}_client", "").strip()
@@ -1442,18 +1442,16 @@ def on_xl_upload(i, key):
         return
     data = f.getvalue()
     if len(data) > XL_MAX_MB * 1024 * 1024:
-        ss[f"xl_msg_{i}"] = ("error", f"File romba perusu. {XL_MAX_MB} MB-ku kulla upload pannunga.")
+        ss[f"xl_msg_{i}"] = ("error", f"File is too large. Upload a file under {XL_MAX_MB} MB.")
     else:
         it = get(i)
         x("INSERT INTO task_files(item_id,name,data,owner,ts) VALUES(?,?,?,?,?)", (i, f.name, data, emp(), now()))
         log(it["tab"], it["title"], "File uploaded", f.name, i)
-        ss[f"xl_msg_{i}"] = ("success", f"✅ {f.name} upload aagiduchu.")
+        ss[f"xl_msg_{i}"] = ("success", f"✅ {f.name} uploaded.")
     ss[f"xl_gen_{i}"] = ss.get(f"xl_gen_{i}", 0) + 1      # fresh empty upload box
 
 
 def on_xl_delete(i, fid, name):
-    if not is_admin():
-        return
     it = get(i)
     x("DELETE FROM task_files WHERE id=?", (fid,))
     log(it["tab"], it["title"], "File removed", name, i)
@@ -1490,37 +1488,37 @@ def mail_task_box(i):
     """✉️ beside 📎 Excel: one mail with every file uploaded to this task."""
     files = q("SELECT name, data FROM task_files WHERE item_id=? ORDER BY id", (i,))
     if not files:
-        st.caption("Mudhalla 📎 Excel-la file upload pannunga.")
+        st.caption("Upload a file in 📎 Excel first.")
         return
     if MAIL_ADMIN_ONLY and not is_admin():
-        st.caption("Mail anuppa admin login pannunga (sidebar).")
+        st.caption("Log in as admin (sidebar) to send mail.")
         return
     if not (_secret("GMAIL_USER") and _secret("GMAIL_APP_PASSWORD")):
-        st.caption("Streamlit Secrets-la GMAIL_USER, GMAIL_APP_PASSWORD add pannina mail anuppalam.")
+        st.caption("Add GMAIL_USER and GMAIL_APP_PASSWORD in Streamlit Secrets to send mail.")
         return
     it = get(i)
     names = [r["name"] for r in files]
-    st.caption(f"Attach aagura files ({len(names)}): " + ", ".join(names))
+    st.caption(f"Files to be attached ({len(names)}): " + ", ".join(names))
     with st.form(f"mail_{i}"):
-        to = st.text_input("To (mail id, comma pottu niraya kudukkalam)")
+        to = st.text_input("To (email address; separate several with commas)")
         subject = st.text_input("Subject", value=(it["grp"] or "").strip() or names[0])
         body = st.text_area("Message", value="Hi,\n\nPlease find the attached files.\n\nThanks", height=120)
         if st.form_submit_button("📤 Send", type="primary"):
             to_list = [t.strip() for t in re.split(r"[,;]", to) if t.strip()]
             if not to_list or not all(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", t) for t in to_list):
-                st.error("Sariyana mail id type pannunga.")
+                st.error("Type a valid email address.")
                 return
             payload = [(r["name"], bytes(r["data"])) for r in files]
             if sum(len(d) for _, d in payload) > 18 * 1024 * 1024:
-                st.error("Ella files-um serthu 18 MB-ku mela irukku. Gmail-la anuppa mudiyaadhu.")
+                st.error("The files total more than 18 MB, too large to send by Gmail.")
                 return
             try:
                 send_file_mail(to_list, subject, body, payload)
             except Exception as e:
-                st.error(f"Mail pogala: {e}")
+                st.error(f"Mail not sent: {e}")
                 return
             log(it["tab"], it["title"], "Files mailed", f"{', '.join(names)} → {', '.join(to_list)}", i)
-            st.success(f"✅ {len(names)} file(s) mail anuppiyachu: {', '.join(to_list)}")
+            st.success(f"✅ {len(names)} file(s) mailed to {', '.join(to_list)}")
 
 
 def task_files_box(i):
@@ -1533,16 +1531,22 @@ def task_files_box(i):
         getattr(st, msg[0])(msg[1])
     files = q("SELECT id, name, data, owner, ts FROM task_files WHERE item_id=? ORDER BY id DESC", (i,))
     if not files:
-        st.caption("Indha task-ku innum file upload pannala.")
+        st.caption("No files uploaded for this task yet.")
     for r in files:
         name = r["name"]
-        a, b = st.columns([0.82, 0.18], vertical_alignment="center") if is_admin() else (st.container(), None)
+        a, b = st.columns([0.84, 0.16], vertical_alignment="center")
         a.download_button(f"⬇ {name}", bytes(r["data"]), file_name=name, key=f"xl_dl_{r['id']}",
                           mime=XL_MIME.get(name.rsplit(".", 1)[-1].lower()), use_container_width=True,
                           help=f"{r['owner']} · {fmt_dt(r['ts'])}")
-        if b is not None:
-            b.button("🗑", key=f"xl_rm_{r['id']}", on_click=on_xl_delete, args=(i, r["id"], name),
-                     help="Delete this file (admin only)")
+        ask = f"xl_ask_{r['id']}"
+        b.button("🗑", key=f"xl_rm_{r['id']}", on_click=toggle_key, args=(ask,), use_container_width=True,
+                 help="Delete this file")
+        if ss.get(ask):
+            st.warning(f"Delete {name}?")
+            y, n = st.columns(2)
+            y.button("Yes, delete", key=f"xl_yes_{r['id']}", type="primary", on_click=on_xl_delete,
+                     args=(i, r["id"], name), use_container_width=True)
+            n.button("Cancel", key=f"xl_no_{r['id']}", on_click=toggle_key, args=(ask,), use_container_width=True)
 
 
 def on_points_save(i):
@@ -1561,7 +1565,7 @@ def on_work_add():
     ss = st.session_state
     pts = work_points(ss.get("work_points", ""))
     if not pts:
-        ss["work_err"] = "Oru point-aavadhu type pannunga."
+        ss["work_err"] = "Type at least one point."
         return
     add_item("work", ss.get("work_project", "").strip(), "\n".join(cap1(p) for p in pts), ss["work_kind"],
              ss["work_status"], ss["work_added"], ss.get("work_due"))
@@ -1585,7 +1589,7 @@ def work_add_form(btn=None):
         return
     with st.container(border=True):
         st.text_input(CFG["work"]["tag"], key="work_project")
-        st.text_area("Points (oru line = oru point, adutha point-ku Enter adinga)", key="work_points", height=160,
+        st.text_area("Points (one per line, press Enter for the next point)", key="work_points", height=160,
                      placeholder="Compare SMA and Cloud strategies\nPrepare the report\nSend it to the client")
         c = st.columns(4)
         c[0].selectbox("Status", CFG["work"]["statuses"], format_func=LAB.get, key="work_status")
@@ -1629,7 +1633,7 @@ def tab_view(tab, search, top_slot=None, del_slot=None, act_slots=None):
             d3.button("Cancel", key=f"delcancel_{tab}", on_click=on_del_mode, args=(tab,), use_container_width=True)
             if st.session_state.get(f"delconf_{tab}") and n:
                 w1, w2, w3 = st.columns([0.6, 0.2, 0.2], vertical_alignment="center")
-                w1.warning(f"{n} task-a delete pannanuma? Idha thirumba edukka mudiyaadhu.")
+                w1.warning(f"{n} task(s) will be deleted. This cannot be undone. Continue?")
                 w2.button("Yes, delete", key=f"delyes_{tab}", type="primary", on_click=on_bulk_delete, args=(tab,))
                 w3.button("No", key=f"delno_{tab}", on_click=lambda t=tab: st.session_state.pop(f"delconf_{t}", None))
 
