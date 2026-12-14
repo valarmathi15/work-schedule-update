@@ -1680,16 +1680,60 @@ def team_overview(employees):
 
 
 # ---------- Sakthi notes ----------
+# One note = Date + Topic + several points (like a Word page: topic heading, points below it).
+# Stored in sakthi_notes: created_at = note date, title = topic, source = link/source, body = points (one per line).
 SK_CATS = {
-    "Learning": dict(icon="📚", src="Topic / source (optional)", ph="What did you learn today? Key points, formulas, examples..."),
-    "Improvisation": dict(icon="🚀", src="Area to improve (optional)", ph="What went wrong or can be better? What will you do differently next time?"),
-    "Online notes": dict(icon="🌐", src="Link (URL)", ph="Notes from a website, video, course, article..."),
-    "Offline notes": dict(icon="📝", src="Source (book, class, meeting, person)", ph="Notes from a book, class, meeting, call or handwritten page..."),
+    "Learning": dict(icon="📚", src=None),
+    "Improvisation": dict(icon="🚀", src=None),
+    "Online notes": dict(icon="🌐", src="Link (URL, optional)"),
+    "Offline notes": dict(icon="📝", src="Source: book, class, meeting (optional)"),
 }
 
 
 def _sk_key(cat):
     return cat.lower().replace(" ", "_")
+
+
+def _sk_points(text):
+    out = []
+    for ln in (text or "").splitlines():
+        ln = ln.strip().lstrip("•-*·").strip()
+        if ln:
+            out.append(ln)
+    return out
+
+
+def _sk_date(s):
+    try:
+        return datetime.fromisoformat(s).strftime("%d %b %Y")
+    except Exception:
+        return s or ""
+
+
+def _sk_more(nk, n):
+    st.session_state[nk] = n + 1
+
+
+def _sk_less(nk, n):
+    st.session_state[nk] = max(1, n - 1)
+
+
+def _sk_save(cat, k, has_src):
+    g = st.session_state.get(f"sk_gen_{k}", 0)
+    n = st.session_state.get(f"sk_n_{k}", 3)
+    topic = (st.session_state.get(f"sk_t_{k}_{g}") or "").strip()
+    pts = [(st.session_state.get(f"sk_p_{k}_{g}_{i}") or "").strip() for i in range(n)]
+    pts = [p for p in pts if p]
+    if not topic and not pts:
+        st.session_state[f"sk_msg_{k}"] = "Write a topic or at least one point first."
+        return
+    d = st.session_state.get(f"sk_d_{k}_{g}") or today_ist()
+    src = (st.session_state.get(f"sk_s_{k}_{g}") or "").strip() if has_src else ""
+    x("INSERT INTO sakthi_notes(cat,title,source,body,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+      (cat, topic or "(no topic)", src, "\n".join(pts), d.isoformat(), now()))
+    st.session_state[f"sk_gen_{k}"] = g + 1      # fresh empty boxes
+    st.session_state[f"sk_n_{k}"] = 3
+    st.session_state[f"sk_msg_{k}"] = "✅ Saved."
 
 
 def sakthi_notes():
@@ -1699,22 +1743,31 @@ def sakthi_notes():
     cat = st.radio("Notes", list(SK_CATS), horizontal=True, key="sk_cat", label_visibility="collapsed",
                    format_func=lambda c: f"{SK_CATS[c]['icon']} {c}  ·  {counts.get(c, 0)}")
     cfg, k = SK_CATS[cat], _sk_key(cat)
+    has_src = bool(cfg["src"])
 
-    with st.expander(f"➕ Add to {cat}", expanded=counts.get(cat, 0) == 0):
-        with st.form(f"sk_add_{k}", clear_on_submit=True):
-            title = st.text_input("Title")
-            source = st.text_input(cfg["src"])
-            body = st.text_area("Note", placeholder=cfg["ph"], height=160)
-            if st.form_submit_button("Save note", type="primary"):
-                if title.strip() or body.strip():
-                    x("INSERT INTO sakthi_notes(cat,title,source,body,created_at,updated_at) VALUES(?,?,?,?,?,?)",
-                      (cat, title.strip() or "(untitled)", source.strip(), body.strip(), now(), now()))
-                    st.success("Saved.")
-                else:
-                    st.warning("Write a title or a note first.")
+    gk, nk = f"sk_gen_{k}", f"sk_n_{k}"
+    g = st.session_state.setdefault(gk, 0)
+    n = st.session_state.setdefault(nk, 3)
+    with st.expander(f"➕ Add to {cat}", expanded=True):
+        c1, c2 = st.columns([0.25, 0.75])
+        c1.date_input("Date", value=today_ist(), key=f"sk_d_{k}_{g}", format="DD/MM/YYYY")
+        c2.text_input("Topic", key=f"sk_t_{k}_{g}", placeholder="Topic heading")
+        if has_src:
+            st.text_input(cfg["src"], key=f"sk_s_{k}_{g}")
+        st.markdown("**Points**")
+        for i in range(n):
+            st.text_input(f"Point {i + 1}", key=f"sk_p_{k}_{g}_{i}", placeholder=f"Point {i + 1}",
+                          label_visibility="collapsed")
+        b1, b2, b3, _ = st.columns([0.2, 0.2, 0.2, 0.4])
+        b1.button("➕ Add point", key=f"sk_more_{k}", on_click=_sk_more, args=(nk, n))
+        b2.button("➖ Remove last", key=f"sk_less_{k}", on_click=_sk_less, args=(nk, n), disabled=n <= 1)
+        b3.button("💾 Save note", key=f"sk_save_{k}", type="primary", on_click=_sk_save, args=(cat, k, has_src))
+        msg = st.session_state.pop(f"sk_msg_{k}", None)
+        if msg:
+            (st.success if msg.startswith("✅") else st.warning)(msg)
 
     find = st.text_input("Search in " + cat, key=f"sk_find_{k}", placeholder="type a word...")
-    rows = q("SELECT * FROM sakthi_notes WHERE cat=? ORDER BY id DESC", (cat,))
+    rows = q("SELECT * FROM sakthi_notes WHERE cat=? ORDER BY created_at DESC, id DESC", (cat,))
     if find.strip():
         f = find.strip().lower()
         rows = [r for r in rows if f in f"{r['title']} {r['source']} {r['body']}".lower()]
@@ -1722,23 +1775,35 @@ def sakthi_notes():
         st.caption("No notes here yet." if not find.strip() else "No matching notes.")
         return
     for r in rows:
-        with st.expander(f"{r['title']}  ·  {fmt_dt(r['created_at'])}"):
+        with st.container(border=True):
+            st.markdown(f"<span style='opacity:.65;font-size:.85rem'>📅 {_sk_date(r['created_at'])}</span>",
+                        unsafe_allow_html=True)
+            st.markdown(f"#### {r['title']}")
             src = (r["source"] or "").strip()
             if src:
                 st.markdown(f"🔗 [{src}]({src})" if src.lower().startswith(("http://", "https://")) else f"📎 {src}")
-            st.markdown(r["body"] or "")
-            with st.form(f"sk_edit_{r['id']}"):
-                nt = st.text_input("Title", value=r["title"] or "")
-                ns = st.text_input(cfg["src"], value=r["source"] or "")
-                nb = st.text_area("Note", value=r["body"] or "", height=160)
-                c1, c2, _ = st.columns([0.2, 0.2, 0.6])
-                if c1.form_submit_button("Save changes"):
-                    x("UPDATE sakthi_notes SET title=?, source=?, body=?, updated_at=? WHERE id=?",
-                      (nt.strip() or "(untitled)", ns.strip(), nb.strip(), now(), r["id"]))
-                    st.rerun()
-                if c2.form_submit_button("🗑 Delete"):
-                    x("DELETE FROM sakthi_notes WHERE id=?", (r["id"],))
-                    st.rerun()
+            pts = _sk_points(r["body"])
+            if pts:
+                st.markdown("\n".join(f"- {p}" for p in pts))
+            with st.expander("✏️ Edit / delete"):
+                with st.form(f"sk_edit_{r['id']}"):
+                    try:
+                        dv = date.fromisoformat((r["created_at"] or "")[:10])
+                    except Exception:
+                        dv = today_ist()
+                    e1, e2 = st.columns([0.25, 0.75])
+                    nd = e1.date_input("Date", value=dv, format="DD/MM/YYYY")
+                    nt = e2.text_input("Topic", value=r["title"] or "")
+                    ns = st.text_input(cfg["src"], value=r["source"] or "") if has_src else (r["source"] or "")
+                    nb = st.text_area("Points (one point per line)", value="\n".join(pts), height=160)
+                    f1, f2, _ = st.columns([0.2, 0.2, 0.6])
+                    if f1.form_submit_button("Save changes"):
+                        x("UPDATE sakthi_notes SET title=?, source=?, body=?, created_at=?, updated_at=? WHERE id=?",
+                          (nt.strip() or "(no topic)", (ns or "").strip(), "\n".join(_sk_points(nb)), nd.isoformat(), now(), r["id"]))
+                        st.rerun()
+                    if f2.form_submit_button("🗑 Delete"):
+                        x("DELETE FROM sakthi_notes WHERE id=?", (r["id"],))
+                        st.rerun()
 
 
 # ---------- page ----------
