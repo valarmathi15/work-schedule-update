@@ -36,6 +36,8 @@ CFG = {
 THIN_HR = "<hr style='margin:.15rem 0;border:0;border-top:1px solid rgba(128,128,128,.25)'>"
 DUAL = ("mf", "follow", "exec")  # tabs with Priority 1/2/3 (status col) + New/In progress/Waiting (stage col)
 LIGHT = ("follow", "exec")       # same row layout as Follow-ups: Client | Task | Reason | Priority | Due ...
+EX_FREQ = ["Daily", "Weekly"]            # Execution: is the order placed every day or every week?
+EX_FREQ_COL = {"Daily": "#2563eb", "Weekly": "#7c3aed"}
 MF_STAGES = ["new", "progress", "waiting"]  # Mutual funds: status, kept separate from its priority
 LAB = {"open": "Planned", "pending": "Pending", "placed": "Order placed", "future": "Future",
        "talk": "In talks", "new": "New", "incomplete": "Incomplete",
@@ -90,7 +92,7 @@ DB_URL = _db_url()
 PG_SCHEMA = """
 CREATE TABLE IF NOT EXISTS items(
     id SERIAL PRIMARY KEY, tab TEXT, grp TEXT, title TEXT, kind TEXT, status TEXT, added TEXT,
-    due TEXT, done_at TEXT, created_at TEXT, owner TEXT, seen_notes INTEGER DEFAULT 0, reason TEXT, step TEXT, step_at TEXT, stage TEXT);
+    due TEXT, done_at TEXT, created_at TEXT, owner TEXT, seen_notes INTEGER DEFAULT 0, reason TEXT, step TEXT, step_at TEXT, stage TEXT, freq TEXT);
 CREATE TABLE IF NOT EXISTS notes(id SERIAL PRIMARY KEY, item_id INTEGER, ts TEXT, text TEXT);
 CREATE TABLE IF NOT EXISTS daily(id SERIAL PRIMARY KEY, title TEXT, owner TEXT);
 CREATE TABLE IF NOT EXISTS daily_log(day TEXT, daily_id INTEGER, PRIMARY KEY(day, daily_id));
@@ -115,6 +117,7 @@ class PGConn:
         cur.execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS step TEXT")
         cur.execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS step_at TEXT")
         cur.execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS stage TEXT")
+        cur.execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS freq TEXT")
         cur.close()
 
     def _connect(self):
@@ -202,7 +205,7 @@ def conn():
     for t in ("items", "daily", "log"):
         if "owner" not in [r[1] for r in c.execute(f"PRAGMA table_info({t})")]:
             c.execute(f"ALTER TABLE {t} ADD COLUMN owner TEXT")
-    for col in ("reason", "step", "step_at", "stage"):
+    for col in ("reason", "step", "step_at", "stage", "freq"):
         if col not in [r[1] for r in c.execute("PRAGMA table_info(items)")]:
             c.execute(f"ALTER TABLE items ADD COLUMN {col} TEXT")
     if "seen_notes" not in [r[1] for r in c.execute("PRAGMA table_info(items)")]:
@@ -315,11 +318,11 @@ def when_text(it):
 
 
 # ---------- callbacks (each one saves + logs) ----------
-def add_item(tab, grp, title, kind, status, added, due, reason=None):
-    cur = x("INSERT INTO items(tab,grp,title,kind,status,added,due,created_at,owner,reason) VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (tab, grp, title, kind, status, added.isoformat(), due.isoformat() if due else None, now(), emp(), reason))
+def add_item(tab, grp, title, kind, status, added, due, reason=None, freq=None):
+    cur = x("INSERT INTO items(tab,grp,title,kind,status,added,due,created_at,owner,reason,freq) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (tab, grp, title, kind, status, added.isoformat(), due.isoformat() if due else None, now(), emp(), reason, freq))
     log(tab, title, "Added", f"Added date {added.isoformat()}" + (f", due {due.isoformat()}" if due else "")
-        + (f", reason {reason}" if reason else ""), cur.lastrowid)
+        + (f", reason {reason}" if reason else "") + (f", {freq}" if freq else ""), cur.lastrowid)
 
 
 def on_done(i, key):
@@ -355,6 +358,9 @@ def on_step_save(i):
         if new_c != old_c:
             x("UPDATE items SET reason=? WHERE id=?", (CONF_PREFIX + new_c, i))
             log(it["tab"], it["title"], "Confirmation changed", f"{old_c} → {new_c}", i)
+    if it["tab"] == "exec" and f"tbfreq_{i}" in ss and ss[f"tbfreq_{i}"] != it["freq"]:
+        x("UPDATE items SET freq=? WHERE id=?", (ss[f"tbfreq_{i}"], i))
+        log(it["tab"], it["title"], "Frequency changed", f"{it['freq'] or '—'} → {ss[f'tbfreq_{i}']}", i)
     if new != it["status"]:
         log(it["tab"], it["title"], "Priority changed" if is_mf else "Status changed",
             f"{LAB.get(it['status'], it['status'])} → {LAB[new]}", i)
@@ -622,6 +628,10 @@ def row_step_box(i, it):
         if kc not in ss:
             ss[kc] = cur if cur in EX_CONF else EX_CONF[0]
         st.selectbox("Confirmation", EX_CONF, key=kc)
+        kf = f"tbfreq_{i}"
+        if kf not in ss:
+            ss[kf] = it["freq"] if it["freq"] in EX_FREQ else EX_FREQ[0]
+        st.selectbox("Order frequency", EX_FREQ, key=kf)
     st.text_input("Step taken: what are they doing now?", key=kst, max_chars=40,
                   placeholder="e.g. Called client, waiting for documents")
     st.button("💾 Save", key=f"tbsave_{i}", type="primary", on_click=on_step_save, args=(i,))
@@ -662,7 +672,7 @@ def split_client_id(grp):
 
 COLW = {}  # per tab: column widths (in characters) so every row lines up
 DUAL_CAP = {"client": 60, "id": 14, "fund": 60, "amount": 10, "task": 60, "reason": 60,
-            "priority": 10, "due": 21, "poc": 24, "days": 9, "status": 20, "update": 36, "old": 40}   # nothing is cut with "..."
+            "priority": 10, "freq": 10, "due": 21, "poc": 24, "days": 9, "status": 20, "update": 36, "old": 40}   # nothing is cut with "..."
 DUAL_MIN = {"client": 8, "task": 12, "fund": 14, "reason": 12}   # characters   # only these may shrink (with ...), Status never does
 
 
@@ -686,7 +696,8 @@ def dual_cells(it, tab):
                  C("reason", "Reason", why, f"{r_cat} → {r_why}" if r_why else "")]
     elif tab == "exec":
         cells = [C("client", "Client", grp), C("task", "Task", ttl),
-                 C("reason", "Confirmation", why or "Need to discuss", "", EX_CONF_COL.get(why or "Need to discuss", ""))]
+                 C("reason", "Confirmation", why or "Need to discuss", "", EX_CONF_COL.get(why or "Need to discuss", "")),
+                 C("freq", "Frequency", it["freq"] or "", "Order placed daily or weekly", EX_FREQ_COL.get(it["freq"], ""))]
     else:
         cells = [C("client", "Client", grp), C("task", "Task", ttl),
                  C("reason", "Reason", why, f"{r_cat} → {r_why}" if r_why else "")]
@@ -754,7 +765,7 @@ def dual_cells(it, tab):
 
 COLMIN = {}   # per tab: the longest single word of each flexible column, so a word is never split
 PAST_DUE_DAYS = 2      # 1..2 days after the due date = Past due, more than that = Overdue
-FIXED_KEYS = ("days", "id", "amount", "priority", "due", "poc", "status")
+FIXED_KEYS = ("days", "id", "amount", "priority", "due", "poc", "status", "freq")
 
 
 def em_w(key, n):
@@ -802,8 +813,8 @@ def dual_layout(widths_em, keys, mins=None):
 
 HF_KEYS = {"mf": ["client", "id", "fund", "amount", "reason", "priority", "due", "days", "poc", "status", "update"],
            "follow": ["client", "task", "reason", "priority", "due", "days", "poc", "status", "update"],
-           "exec": ["client", "task", "reason", "priority", "due", "days", "poc", "status", "update"]}
-HF_ORDER = {"priority": ["Priority 1", "Priority 2", "Priority 3"],
+           "exec": ["client", "task", "reason", "freq", "priority", "due", "days", "poc", "status", "update"]}
+HF_ORDER = {"priority": ["Priority 1", "Priority 2", "Priority 3"], "freq": EX_FREQ,
             "due": ["Overdue", "Past due", "Due today", "On track", "No due date", "Completed"],
             "days": ["0-2 days", "3-7 days", "8+ days"],
             "status": ["New", "Existing", "Completed"],
@@ -1210,7 +1221,7 @@ EX_CONF_COL = {"Need to discuss": "#c2410c", "Waiting for client confirmation": 
 CONF_PREFIX = "Confirmation → "
 
 
-FU_ROW_KEYS = ("_task_", "_cat_", "_reason_", "_other_", "_conf_")
+FU_ROW_KEYS = ("_task_", "_cat_", "_reason_", "_other_", "_conf_", "_freq_")
 
 
 def _mt_reset(tab):
@@ -1249,7 +1260,7 @@ def on_mt_add(tab):
             ss[f"{tab}_err"] = tag + "Task / plan type pannunga."
             return
         if tab == "exec":
-            tasks.append((task, CONF_PREFIX + ss.get(f"{tab}_conf_{n}", EX_CONF[0])))
+            tasks.append((task, CONF_PREFIX + ss.get(f"{tab}_conf_{n}", EX_CONF[0]), ss.get(f"{tab}_freq_{n}", EX_FREQ[0])))
             continue
         if cat == "(select)":
             ss[f"{tab}_err"] = tag + "Category select pannunga."
@@ -1264,10 +1275,10 @@ def on_mt_add(tab):
             if reason == "(select)":
                 ss[f"{tab}_err"] = tag + "Reason select pannunga."
                 return
-        tasks.append((task, f"{cat} → {reason}"))
+        tasks.append((task, f"{cat} → {reason}", None))
     client = ss.get(f"{tab}_client", "").strip()
-    for t, rs in tasks:
-        add_item(tab, client, t, None, ss[f"{tab}_status"], ss[f"{tab}_added"], ss.get(f"{tab}_due"), rs)
+    for t, rs, fq in tasks:
+        add_item(tab, client, t, None, ss[f"{tab}_status"], ss[f"{tab}_added"], ss.get(f"{tab}_due"), rs, fq)
     ss.pop(f"{tab}_err", None)
     _mt_reset(tab)
     ss[f"{tab}_show"] = False
@@ -1298,6 +1309,7 @@ def multi_add_form(tab, btn=None):
                 c1, c2 = st.columns(2)
                 if tab == "exec":
                     c1.selectbox("Confirmation", EX_CONF, key=f"{tab}_conf_{n}")
+                    c2.selectbox("Order frequency", EX_FREQ, key=f"{tab}_freq_{n}")
                     continue
                 c1.selectbox("Category", ["(select)"] + list(FU_REASONS), key=f"{tab}_cat_{n}")
                 cat = ss.get(f"{tab}_cat_{n}", "(select)")
@@ -1613,6 +1625,7 @@ def export_excel():
                     row["Due"] = ""
                 if t == "exec":
                     row["Confirmation"] = (rsn or "").partition(" → ")[2] or "Need to discuss"
+                    row["Frequency"] = r["freq"] or ""
                 else:
                     row["Reason"] = (rsn or "").replace(" → ", " → ")
                 row["Latest step"] = (r["step"] + (f"  ({dt_(r['step_at'])})" if r["step_at"] else "")) if r["step"] else ""
@@ -1626,7 +1639,7 @@ def export_excel():
             df.to_excel(w, sheet_name=cfg["nav"], index=False)
             heads = list(df.columns)
             wd = {"No.": 5, "Employee": 12, "Work": 52, "Priority": 12, "Stage": 18, "Status": 18, "Days": 16,
-                  "Due": 24, "Reason": 44, "Confirmation": 30, "Latest step": 44, "Notes": 48, "Added": 13, "Completed on": 20}
+                  "Due": 24, "Reason": 44, "Confirmation": 30, "Frequency": 12, "Latest step": 44, "Notes": 48, "Added": 13, "Completed on": 20}
             ws_ = w.sheets[cfg["nav"]]
             style_sheet(ws_, [wd.get(h, 12) for h in heads], {"Priority": PRI_FILL, "Stage": STG_FILL})
             for row in ws_.iter_rows(min_row=2):
