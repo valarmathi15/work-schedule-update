@@ -1067,7 +1067,8 @@ def render_item(it, tab, ncount=None):
     if tab in DUAL and (not done or tab in ("work", "exec")) and st.session_state.get("sel_item") == i \
             and not st.session_state.get(f"delmode_{tab}"):
         with st.container(key=f"acts_{i}"):
-            q0, q1, q2, q3, q4, _q5 = st.columns([0.03, 0.085, 0.085, 0.085, 0.085, 0.63], vertical_alignment="center")
+            q0, q1, q2, q3, q4, q5, _q6 = st.columns([0.03, 0.085, 0.085, 0.085, 0.085, 0.06, 0.57],
+                                                     vertical_alignment="center")
             if not done:
                 if is_admin() or total_notes:        # employee only reads notes, admin also writes them
                     q1.button("💬 Notes", key=f"rowmsg_{i}", on_click=on_msg_toggle, args=(i,), use_container_width=True,
@@ -1082,9 +1083,11 @@ def render_item(it, tab, ncount=None):
                     st.text_area("Points (oru line = oru point)", key=kp, height=180)
                     st.button("💾 Save points", key=f"ptsave_{i}", type="primary", on_click=on_points_save, args=(i,))
             if tab in ("work", "exec"):
-                with (q4 if tab == "work" else q3).popover("📎 Excel", help="Upload / download / mail Excel for this task",
+                with (q4 if tab == "work" else q3).popover("📎 Excel", help="Upload / download Excel for this task",
                                                            use_container_width=True):
                     task_files_box(i)
+                with (q5 if tab == "work" else q4).popover("✉️", help="Mail all files of this task", use_container_width=True):
+                    mail_task_box(i)
     if is_open and tab in DUAL:
         # small admin panel under the ticked work: Due date | Priority | POC (no Added date, no Reason)
         names = [r["name"] for r in q("SELECT name FROM employees ORDER BY name")]
@@ -1469,44 +1472,55 @@ def _secret(name):
     return str(v).strip() if v else None
 
 
-def send_file_mail(to_list, subject, body, name, data):
+def send_file_mail(to_list, subject, body, files):
+    """files = [(file name, bytes), ...] - all of them go in one mail."""
     user, pw = _secret("GMAIL_USER"), _secret("GMAIL_APP_PASSWORD")
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = user, ", ".join(to_list), subject
     msg.set_content(body or "Please find the attached file.")
-    mime = XL_MIME.get(name.rsplit(".", 1)[-1].lower(), "application/octet-stream")
-    msg.add_attachment(data, maintype=mime.split("/")[0], subtype=mime.split("/")[1], filename=name)
+    for name, data in files:
+        mime = XL_MIME.get(name.rsplit(".", 1)[-1].lower(), "application/octet-stream")
+        msg.add_attachment(data, maintype=mime.split("/")[0], subtype=mime.split("/")[1], filename=name)
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as server:
         server.login(user, pw.replace(" ", ""))
         server.send_message(msg)
 
 
-def mail_file_box(i, fid, name, data):
-    """✉️ under a file: To / Subject / Message, sends the file as an attachment through Gmail."""
-    with st.expander(f"✉️ Mail: {name}"):
-        if MAIL_ADMIN_ONLY and not is_admin():
-            st.caption("Mail anuppa admin login pannunga (sidebar).")
-            return
-        if not (_secret("GMAIL_USER") and _secret("GMAIL_APP_PASSWORD")):
-            st.caption("Streamlit Secrets-la GMAIL_USER, GMAIL_APP_PASSWORD add pannina mail anuppalam.")
-            return
-        it = get(i)
-        with st.form(f"mail_{fid}"):
-            to = st.text_input("To (mail id, comma pottu niraya kudukkalam)")
-            subject = st.text_input("Subject", value=(it["grp"] or "").strip() or name)
-            body = st.text_area("Message", value="Hi,\n\nPlease find the attached file.\n\nThanks", height=120)
-            if st.form_submit_button("📤 Send", type="primary"):
-                to_list = [t.strip() for t in re.split(r"[,;]", to) if t.strip()]
-                if not to_list or not all(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", t) for t in to_list):
-                    st.error("Sariyana mail id type pannunga.")
-                    return
-                try:
-                    send_file_mail(to_list, subject, body, name, data)
-                except Exception as e:
-                    st.error(f"Mail pogala: {e}")
-                    return
-                log(it["tab"], it["title"], "File mailed", f"{name} → {', '.join(to_list)}", i)
-                st.success(f"✅ Mail anuppiyachu: {', '.join(to_list)}")
+def mail_task_box(i):
+    """✉️ beside 📎 Excel: one mail with every file uploaded to this task."""
+    files = q("SELECT name, data FROM task_files WHERE item_id=? ORDER BY id", (i,))
+    if not files:
+        st.caption("Mudhalla 📎 Excel-la file upload pannunga.")
+        return
+    if MAIL_ADMIN_ONLY and not is_admin():
+        st.caption("Mail anuppa admin login pannunga (sidebar).")
+        return
+    if not (_secret("GMAIL_USER") and _secret("GMAIL_APP_PASSWORD")):
+        st.caption("Streamlit Secrets-la GMAIL_USER, GMAIL_APP_PASSWORD add pannina mail anuppalam.")
+        return
+    it = get(i)
+    names = [r["name"] for r in files]
+    st.caption(f"Attach aagura files ({len(names)}): " + ", ".join(names))
+    with st.form(f"mail_{i}"):
+        to = st.text_input("To (mail id, comma pottu niraya kudukkalam)")
+        subject = st.text_input("Subject", value=(it["grp"] or "").strip() or names[0])
+        body = st.text_area("Message", value="Hi,\n\nPlease find the attached files.\n\nThanks", height=120)
+        if st.form_submit_button("📤 Send", type="primary"):
+            to_list = [t.strip() for t in re.split(r"[,;]", to) if t.strip()]
+            if not to_list or not all(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", t) for t in to_list):
+                st.error("Sariyana mail id type pannunga.")
+                return
+            payload = [(r["name"], bytes(r["data"])) for r in files]
+            if sum(len(d) for _, d in payload) > 18 * 1024 * 1024:
+                st.error("Ella files-um serthu 18 MB-ku mela irukku. Gmail-la anuppa mudiyaadhu.")
+                return
+            try:
+                send_file_mail(to_list, subject, body, payload)
+            except Exception as e:
+                st.error(f"Mail pogala: {e}")
+                return
+            log(it["tab"], it["title"], "Files mailed", f"{', '.join(names)} → {', '.join(to_list)}", i)
+            st.success(f"✅ {len(names)} file(s) mail anuppiyachu: {', '.join(to_list)}")
 
 
 def task_files_box(i):
@@ -1529,7 +1543,6 @@ def task_files_box(i):
         if b is not None:
             b.button("🗑", key=f"xl_rm_{r['id']}", on_click=on_xl_delete, args=(i, r["id"], name),
                      help="Delete this file (admin only)")
-        mail_file_box(i, r["id"], name, bytes(r["data"]))
 
 
 def on_points_save(i):
