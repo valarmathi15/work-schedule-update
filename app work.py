@@ -1099,26 +1099,9 @@ def render_item(it, tab, ncount=None):
                               help="Notes for this work" if is_admin() else "Read the notes for this work")
                 with q2.popover("🔄 Status", help="Type the step taken / mark completed", use_container_width=True):
                     row_step_box(i, it)
-            if tab == "work" and not done:
-                with q3.popover("✏️ Points", help="Add / change the points of this project", use_container_width=True):
-                    kp = f"pts_{i}"
-                    if kp not in st.session_state:
-                        st.session_state[kp] = "\n".join(work_points(it["title"]))
-                    st.text_area("Points (one point per line)", key=kp, height=180)
-                    st.button("💾 Save points", key=f"ptsave_{i}", type="primary", on_click=on_points_save, args=(i,))
-            if tab == "exec" and not done:
-                with q3.popover("✏️ Edit", help="Edit client name, ID and the points of this plan", use_container_width=True):
-                    en, ei = split_exec_client(it["grp"])
-                    for k, v in ((f"exn_name_{i}", en), (f"exn_id_{i}", ei), (f"exn_pts_{i}", "\n".join(exec_points(it["title"])))):
-                        if k not in st.session_state:
-                            st.session_state[k] = v
-                    f1, f2 = st.columns([3, 1])
-                    f1.text_input("Client name", key=f"exn_name_{i}")
-                    f2.text_input("Client ID", key=f"exn_id_{i}")
-                    st.text_area("Points (one point per line)", key=f"exn_pts_{i}", height=180)
-                    st.button("💾 Save", key=f"exn_save_{i}", type="primary", on_click=on_exec_edit, args=(i,))
-                    if st.session_state.get("exn_err") == i:
-                        st.error("Type at least one point.")
+            if not done:
+                with q3.popover("✏️ Edit", help="Edit this item (client, ID, fund, points, reason ...)", use_container_width=True):
+                    item_edit_box(i, it, tab)
             if tab in ("work", "exec"):
                 with q4.popover("📎 Excel", help="Upload / download Excel for this task", use_container_width=True):
                     task_files_box(i)
@@ -1611,24 +1594,133 @@ def on_points_save(i):
     st.session_state.pop(f"pts_{i}", None)
 
 
-def on_exec_edit(i):
-    """✏️ Edit on an Execution row: client name, client ID and the task points."""
+def _ed_clean(t):
+    return re.sub(r"\s+", " ", t or "").strip()
+
+
+def on_item_edit(i):
+    """✏️ Edit (all tabs): client / ID / fund / amount / reason / points, saved back into the same row."""
     ss = st.session_state
-    pts = work_points(ss.get(f"exn_pts_{i}", ""))
-    if not pts:
-        ss["exn_err"] = i
-        return
-    ss.pop("exn_err", None)
-    name = re.sub(r"\s+", " ", ss.get(f"exn_name_{i}", "")).strip()
-    cid = re.sub(r"\s+", " ", ss.get(f"exn_id_{i}", "")).strip()
-    grp = f"{name} ({cid})" if name and cid else (name or cid)
-    new = "\n".join(cap1(p) for p in pts)
     it = get(i)
-    if grp != (it["grp"] or "") or new != it["title"]:
-        x("UPDATE items SET grp=?, title=? WHERE id=?", (grp, new, i))
-        log(it["tab"], new, "Edited (client / ID / points)", f"{grp}: " + "; ".join(pts), i)
-    for k in ("exn_name_", "exn_id_", "exn_pts_"):
-        ss.pop(f"{k}{i}", None)
+    tab = it["tab"]
+    g = lambda k, d="": ss.get(f"ed_{i}_{k}", d)
+    grp, title, kind, reason = it["grp"] or "", it["title"], it["kind"], it["reason"]
+    err = None
+    if tab in ("work", "exec"):
+        pts = work_points(g("pts"))
+        if not pts:
+            err = "Type at least one point."
+        title = "\n".join(cap1(pt) for pt in pts)
+    if tab == "work":
+        grp, kind = _ed_clean(g("name")), g("kind", kind)
+    elif tab in ("exec", "mf"):
+        name, cid = _ed_clean(g("name")), _ed_clean(g("cid"))
+        grp = f"{name} ({cid})" if name and cid else (name or cid)
+    elif tab == "follow":
+        grp, title = _ed_clean(g("name")), _ed_clean(g("task"))
+        if not title:
+            err = "Type the task."
+    if tab == "mf" and not err:
+        fund, amount = _ed_clean(g("fund")), g("amount", 0) or 0
+        if not fund:
+            err = "Type the fund name."
+        else:
+            amt = f"₹{amount:,.0f}" if float(amount).is_integer() else f"₹{amount:,.2f}"
+            title = f"{fund} · {amt}" if amount > 0 else fund
+    if tab in ("mf", "follow") and not err:
+        cat = g("cat", "(select)")
+        typed = (cat == MF_OTHERS) if tab == "mf" else (cat in FU_TYPED)
+        if cat == "(select)":
+            err = "Select a category."
+        elif typed:
+            why = _ed_clean(g("other"))
+            err = None if why else f"Type the reason for {cat}."
+        else:
+            why = g("reason", "(select)")
+            err = "Select a reason." if why == "(select)" else None
+        if not err:
+            reason = f"{cat} → {why}"
+    if err:
+        ss["ed_err"] = (i, err)
+        return
+    ss.pop("ed_err", None)
+    if (grp, title, kind, reason) != (it["grp"] or "", it["title"], it["kind"], it["reason"]):
+        x("UPDATE items SET grp=?, title=?, kind=?, reason=? WHERE id=?", (grp, title, kind, reason, i))
+        log(tab, title, "Edited", f"{grp}: " + title.replace("\n", "; ") + (f" | {reason}" if reason else ""), i)
+    for k in [k for k in ss.keys() if k.startswith(f"ed_{i}_")]:
+        del ss[k]
+
+
+def item_edit_box(i, it, tab):
+    """Content of the ✏️ Edit popover. Fields depend on the tab."""
+    ss = st.session_state
+    K = lambda k: f"ed_{i}_{k}"
+    ttl, rsn = split_reason(it)
+    cat0, _, why0 = (rsn or "").partition(" → ")
+    if not why0:
+        cat0, why0 = (cat0 if rsn and " → " not in rsn else ""), ""
+    d = {}
+    if tab == "work":
+        d = dict(name=_ed_clean(it["grp"]), kind=it["kind"] or "Project", pts="\n".join(work_points(it["title"])))
+    elif tab == "exec":
+        n_, c_ = split_exec_client(it["grp"])
+        d = dict(name=n_, cid=c_, pts="\n".join(exec_points(it["title"])))
+    elif tab == "mf":
+        n_, c_ = split_client_id(it["grp"])
+        m = re.match(r"^(.*) · ₹([\d,]+(?:\.\d+)?)$", ttl)
+        d = dict(name=n_, cid=c_, fund=m.group(1) if m else ttl, amount=float(m.group(2).replace(",", "")) if m else 0.0)
+    elif tab == "follow":
+        d = dict(name=_ed_clean(it["grp"]), task=ttl)
+    if tab in ("mf", "follow"):
+        cats = list(MF_REASONS) if tab == "mf" else list(FU_REASONS)
+        if cat0 and cat0 not in cats:
+            cats.append(cat0)
+        d.update(cat=cat0 if cat0 in cats else "(select)", reason=why0, other=why0)
+    for k, v in d.items():
+        ss.setdefault(K(k), v)
+
+    if tab == "work":
+        e1, e2 = st.columns([3, 1.2])
+        e1.text_input("Project / skill name", key=K("name"))
+        kinds = ["Project", "Skill", "Work"]
+        if ss[K("kind")] not in kinds:
+            kinds.append(ss[K("kind")])
+        e2.selectbox("Type", kinds, key=K("kind"))
+    elif tab in ("exec", "mf"):
+        e1, e2 = st.columns([3, 1.4])
+        e1.text_input("Client name", key=K("name"))
+        e2.text_input("Client ID", key=K("cid"))
+    elif tab == "follow":
+        st.text_input("Client (optional)", key=K("name"))
+        st.text_input("Task", key=K("task"))
+    if tab in ("work", "exec"):
+        st.text_area("Points (one point per line)", key=K("pts"), height=180)
+    if tab == "mf":
+        f1, f2 = st.columns([3, 1.4])
+        f1.text_input("Fund", key=K("fund"))
+        f2.number_input("Amount (₹)", min_value=0.0, step=500.0, key=K("amount"))
+    if tab in ("mf", "follow"):
+        st.selectbox("Category", ["(select)"] + cats_for(tab, ss[K("cat")]), key=K("cat"))
+        cat = ss[K("cat")]
+        if (tab == "mf" and cat == MF_OTHERS) or (tab == "follow" and cat in FU_TYPED):
+            st.text_input("Reason (type here)", key=K("other"))
+        elif cat != "(select)":
+            names = [r[0] for r in MF_REASONS[cat]] if tab == "mf" and cat in MF_REASONS else list(FU_REASONS.get(cat, []))
+            if why0 and why0 not in names and ss.get(K("reason")) == why0:
+                names.append(why0)
+            if ss.get(K("reason")) not in names:
+                ss[K("reason")] = "(select)"
+            st.selectbox("Reason", ["(select)"] + names, key=K("reason"))
+    st.button("💾 Save", key=f"ed_save_{i}", type="primary", on_click=on_item_edit, args=(i,))
+    if ss.get("ed_err") and ss["ed_err"][0] == i:
+        st.error(ss["ed_err"][1])
+
+
+def cats_for(tab, cur):
+    cats = list(MF_REASONS) if tab == "mf" else list(FU_REASONS)
+    if cur and cur != "(select)" and cur not in cats:
+        cats.append(cur)
+    return cats
 
 
 def on_work_add():
