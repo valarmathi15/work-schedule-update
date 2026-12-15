@@ -983,7 +983,7 @@ def render_item(it, tab, ncount=None):
         deco = ""          # completed works look exactly like the others (no strike-through, no fading)
         out = ""
         for c in cells:
-            inner = html.escape(cap1(c["text"])) if c["text"] else "—"
+            inner = html.escape(c["text"] if c["key"] == "id" else cap1(c["text"])) if c["text"] else "—"
             if c["key"] == "status":
                 inner = f"<span style='color:{c['color']};font-weight:800'>● {html.escape(c['stage'])}</span>"
                 style = CELL_WRAP
@@ -1106,11 +1106,23 @@ def render_item(it, tab, ncount=None):
                         st.session_state[kp] = "\n".join(work_points(it["title"]))
                     st.text_area("Points (one point per line)", key=kp, height=180)
                     st.button("💾 Save points", key=f"ptsave_{i}", type="primary", on_click=on_points_save, args=(i,))
+            if tab == "exec" and not done:
+                with q3.popover("✏️ Edit", help="Edit client name, ID and the points of this plan", use_container_width=True):
+                    en, ei = split_exec_client(it["grp"])
+                    for k, v in ((f"exn_name_{i}", en), (f"exn_id_{i}", ei), (f"exn_pts_{i}", "\n".join(exec_points(it["title"])))):
+                        if k not in st.session_state:
+                            st.session_state[k] = v
+                    f1, f2 = st.columns([3, 1])
+                    f1.text_input("Client name", key=f"exn_name_{i}")
+                    f2.text_input("Client ID", key=f"exn_id_{i}")
+                    st.text_area("Points (one point per line)", key=f"exn_pts_{i}", height=180)
+                    st.button("💾 Save", key=f"exn_save_{i}", type="primary", on_click=on_exec_edit, args=(i,))
+                    if st.session_state.get("exn_err") == i:
+                        st.error("Type at least one point.")
             if tab in ("work", "exec"):
-                with (q4 if tab == "work" else q3).popover("📎 Excel", help="Upload / download Excel for this task",
-                                                           use_container_width=True):
+                with q4.popover("📎 Excel", help="Upload / download Excel for this task", use_container_width=True):
                     task_files_box(i)
-                with (q5 if tab == "work" else q4).popover("✉️", help="Mail all files of this task", use_container_width=True):
+                with q5.popover("✉️", help="Mail all files of this task", use_container_width=True):
                     mail_task_box(i)
     if is_open and tab in DUAL:
         # small admin panel under the ticked work: Due date | Priority | POC (no Added date, no Reason)
@@ -1597,6 +1609,26 @@ def on_points_save(i):
         x("UPDATE items SET title=? WHERE id=?", (new, i))
         log(it["tab"], new, "Points updated", new, i)
     st.session_state.pop(f"pts_{i}", None)
+
+
+def on_exec_edit(i):
+    """✏️ Edit on an Execution row: client name, client ID and the task points."""
+    ss = st.session_state
+    pts = work_points(ss.get(f"exn_pts_{i}", ""))
+    if not pts:
+        ss["exn_err"] = i
+        return
+    ss.pop("exn_err", None)
+    name = re.sub(r"\s+", " ", ss.get(f"exn_name_{i}", "")).strip()
+    cid = re.sub(r"\s+", " ", ss.get(f"exn_id_{i}", "")).strip()
+    grp = f"{name} ({cid})" if name and cid else (name or cid)
+    new = "\n".join(cap1(p) for p in pts)
+    it = get(i)
+    if grp != (it["grp"] or "") or new != it["title"]:
+        x("UPDATE items SET grp=?, title=? WHERE id=?", (grp, new, i))
+        log(it["tab"], new, "Edited (client / ID / points)", f"{grp}: " + "; ".join(pts), i)
+    for k in ("exn_name_", "exn_id_", "exn_pts_"):
+        ss.pop(f"{k}{i}", None)
 
 
 def on_work_add():
