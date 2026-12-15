@@ -834,11 +834,11 @@ def calc_colw(tab, items):
         if tab == "work" and key == "task":
             longest = 48
         if tab == "exec" and key == "task":
-            longest = min(40, max((len(pt) for c in all_cells for pt in c[k]["text"].split("\n")), default=4))
+            longest = 48
         if key == "update":
             longest = max(longest, 16)
         out.append(max(em_w(key, min(DUAL_CAP[key], max(longest, 4))), need))
-        if tab == "work" and key == "task":
+        if tab in ("work", "exec") and key == "task":
             mins[-1] = 10          # wide enough to read the first point in the row
     COLMIN[tab] = mins
     return out
@@ -987,7 +987,7 @@ def render_item(it, tab, ncount=None):
             if c["key"] == "status":
                 inner = f"<span style='color:{c['color']};font-weight:800'>● {html.escape(c['stage'])}</span>"
                 style = CELL_WRAP
-            elif c["key"] == "task" and tab == "work":
+            elif c["key"] == "task" and tab in ("work", "exec"):
                 # one short line in the row; the full list opens below (arrow) and also shows on mouse hover
                 pts = [cap1(pt) for pt in c["text"].split("\n") if pt]
                 hover = "&#10;".join(f"• {html.escape(pt)}" for pt in pts)
@@ -996,11 +996,6 @@ def render_item(it, tab, ncount=None):
                         f"<span class='ptn'>{len(pts)} point{'s' if len(pts) != 1 else ''}</span></div>")
                 work_list = "".join(f"<li>{html.escape(pt)}</li>" for pt in pts)
                 continue
-            elif c["key"] == "task" and tab == "exec":
-                pts = [cap1(pt) for pt in c["text"].split("\n") if pt]
-                inner = "".join(f"<div style='display:flex;gap:.4rem;margin:.1rem 0'><span style='color:#2563eb'>•</span>"
-                                f"<span>{html.escape(pt)}</span></div>" for pt in pts) or "—"
-                style = CELL_WRAP
             elif c["key"] == "update":
                 inner = (f"<div style='font-weight:700;color:#15803d'>{html.escape(cap1(c['text']))}</div>" if c["text"] else "—")
                 style = CELL_WRAP
@@ -1017,7 +1012,7 @@ def render_item(it, tab, ncount=None):
         cols_css, fs = dual_layout(widths_ch, [c["key"] for c in cells], COLMIN.get(tab) if COLW.get(tab) else None)
         row_html = (f"<div style='display:grid;grid-template-columns:{cols_css};column-gap:.5rem;"
                     f"align-items:center;{fs};{deco}'>{out}</div>")
-        if tab == "work":        # click the row / arrow: every point, one below the other, full width
+        if tab in ("work", "exec"):        # click the row / arrow: every point, one below the other, full width
             row_html = (f"<details class='ptrow'><summary>{row_html}</summary>"
                         f"<div class='ptbox'><ul>{work_list}</ul></div></details>")
         c2.markdown(f"<div style='container-type:inline-size;width:100%'>{row_html}</div>", unsafe_allow_html=True)
