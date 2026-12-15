@@ -688,6 +688,26 @@ def work_points(text):
     return [p for p in (re.sub(r"^\s*[•\-\*·]\s*", "", ln).strip() for ln in (text or "").splitlines()) if p]
 
 
+def exec_points(text):
+    """Execution task -> separate points. New line, ';' or ' & ' starts a new point (old one-line plans split too)."""
+    out = []
+    for ln in (text or "").splitlines():
+        for part in re.split(r"\s*;\s*|\s+&\s+", ln):
+            part = re.sub(r"^\s*(?:[•\-\*·]|\d+[.)])\s*", "", part).strip()
+            if part:
+                out.append(part)
+    return out
+
+
+def split_exec_client(grp):
+    """Execution client text -> (name, ID). 'Junti (sppa1047)' / 'Nageswari ( 1026)' / '1016' (only an ID) / 'Suresh'."""
+    grp = re.sub(r"\s+", " ", grp or "").strip()
+    name, cid = split_client_id(grp)
+    if not cid and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9\-/]*", grp) and any(c.isdigit() for c in grp):
+        return "", grp
+    return name, cid
+
+
 def dual_cells(it, tab):
     """The cells of one Follow-up / Mutual fund row, in order: key, label, plain text, tooltip, colour."""
     done = bool(it["done_at"])
@@ -707,7 +727,9 @@ def dual_cells(it, tab):
         cells = [C("client", "Client", cname), C("id", "ID", cid), C("fund", "Fund", fund), C("amount", "Amount", amt),
                  C("reason", "Reason", why, f"{r_cat} → {r_why}" if r_why else "")]
     elif tab == "exec":
-        cells = [C("client", "Client", grp), C("task", "Task", ttl),
+        cname, cid = split_exec_client(grp)
+        cells = [C("client", "Client", cname), C("id", "ID", cid),
+                 C("task", "Task", "\n".join(exec_points(ttl)), fv=ttl),
                  C("reason", "Confirmation", why or "Need to discuss", "", EX_CONF_COL.get(why or "Need to discuss", "")),
                  C("freq", "Frequency", it["freq"] or "", "Order placed daily or weekly", EX_FREQ_COL.get(it["freq"], ""))]
     else:
@@ -811,6 +833,8 @@ def calc_colw(tab, items):
         longest = max(len(c[k]["text"]) for c in all_cells)
         if tab == "work" and key == "task":
             longest = 48
+        if tab == "exec" and key == "task":
+            longest = min(40, max((len(pt) for c in all_cells for pt in c[k]["text"].split("\n")), default=4))
         if key == "update":
             longest = max(longest, 16)
         out.append(max(em_w(key, min(DUAL_CAP[key], max(longest, 4))), need))
@@ -835,7 +859,7 @@ def dual_layout(widths_em, keys, mins=None):
 HF_KEYS = {"work": ["client", "kind", "priority", "due", "days", "poc", "status", "update"],
            "mf": ["client", "id", "fund", "amount", "reason", "priority", "due", "days", "poc", "status", "update"],
            "follow": ["client", "task", "reason", "priority", "due", "days", "poc", "status", "update"],
-           "exec": ["client", "task", "reason", "freq", "priority", "due", "days", "poc", "status", "update"]}
+           "exec": ["client", "id", "task", "reason", "freq", "priority", "due", "days", "poc", "status", "update"]}
 HF_ORDER = {"priority": ["Priority 1", "Priority 2", "Priority 3"], "freq": EX_FREQ,
             "due": ["Overdue", "Past due", "Due today", "On track", "No due date", "Completed"],
             "days": ["0-2 days", "3-7 days", "8+ days"],
@@ -972,6 +996,11 @@ def render_item(it, tab, ncount=None):
                         f"<span class='ptn'>{len(pts)} point{'s' if len(pts) != 1 else ''}</span></div>")
                 work_list = "".join(f"<li>{html.escape(pt)}</li>" for pt in pts)
                 continue
+            elif c["key"] == "task" and tab == "exec":
+                pts = [cap1(pt) for pt in c["text"].split("\n") if pt]
+                inner = "".join(f"<div style='display:flex;gap:.4rem;margin:.1rem 0'><span style='color:#2563eb'>•</span>"
+                                f"<span>{html.escape(pt)}</span></div>" for pt in pts) or "—"
+                style = CELL_WRAP
             elif c["key"] == "update":
                 inner = (f"<div style='font-weight:700;color:#15803d'>{html.escape(cap1(c['text']))}</div>" if c["text"] else "—")
                 style = CELL_WRAP
@@ -1283,6 +1312,7 @@ def _mt_reset(tab):
             del ss[k]
     ss[f"{tab}_rows"] = 1
     ss[f"{tab}_client"] = ""
+    ss[f"{tab}_cid"] = ""
     ss[f"{tab}_status"] = "p1"
     ss[f"{tab}_added"] = today_ist()
     ss[f"{tab}_due"] = None
@@ -1329,6 +1359,9 @@ def on_mt_add(tab):
                 return
         tasks.append((task, f"{cat} → {reason}", None))
     client = ss.get(f"{tab}_client", "").strip()
+    if tab == "exec":
+        cid = ss.get(f"{tab}_cid", "").strip()
+        client = f"{client} ({cid})" if client and cid else (client or cid)
     for t, rs, fq in tasks:
         add_item(tab, client, t, None, ss[f"{tab}_status"], ss[f"{tab}_added"], ss.get(f"{tab}_due"), rs, fq)
     ss.pop(f"{tab}_err", None)
@@ -1353,11 +1386,21 @@ def multi_add_form(tab, btn=None):
     if f"{tab}_rows" not in ss:
         _mt_reset(tab)
     with st.container(border=True):
-        st.text_input(cfg["tag"], key=f"{tab}_client")
+        if tab == "exec":
+            e1, e2 = st.columns([3, 1])
+            e1.text_input("Client name", key=f"{tab}_client")
+            e2.text_input("Client ID", key=f"{tab}_cid", placeholder="e.g. 1026")
+        else:
+            st.text_input(cfg["tag"], key=f"{tab}_client")
         rows = ss[f"{tab}_rows"]
         for n in range(rows):
             with st.container(border=True):
-                st.text_input(f"Task / plan {n + 1}" if rows > 1 else "Task / plan", key=f"{tab}_task_{n}", placeholder=cfg["ph"])
+                if tab == "exec":
+                    st.text_area((f"Task / plan {n + 1}" if rows > 1 else "Task / plan") + " (one point per line)",
+                                 key=f"{tab}_task_{n}", height=110,
+                                 placeholder="Buy silverbees daily 10k\nReminder when nifty above cloud\nCreate HDFC bank SIP")
+                else:
+                    st.text_input(f"Task / plan {n + 1}" if rows > 1 else "Task / plan", key=f"{tab}_task_{n}", placeholder=cfg["ph"])
                 c1, c2 = st.columns(2)
                 if tab == "exec":
                     c1.selectbox("Confirmation", EX_CONF, key=f"{tab}_conf_{n}")
@@ -1839,6 +1882,9 @@ def export_excel():
                 row = {"No.": n, "Employee": r["owner"], "Work": (grp + " · " if grp else "") + task}  # same text as on screen
                 if t == "work":
                     row["Work"] = (grp + "\n" if grp else "") + "\n".join("• " + p for p in work_points(r["title"]))
+                if t == "exec":
+                    en, ei = split_exec_client(grp)
+                    row["Work"] = (en + (f" ({ei})" if ei else "") if en else ei) + "\n" + "\n".join("• " + p for p in exec_points(task))
                 if t in DUAL and t != "work":
                     row["Priority"] = LAB.get(r["status"], "")
                     row["Stage"] = LAB[r["stage"] if r["stage"] in MF_STAGES else "new"]
